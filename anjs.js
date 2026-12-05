@@ -1732,6 +1732,11 @@ chessboard.addEventListener("click", async (e) => {
         const x = Number(cell.dataset.x);
         const y = Number(cell.dataset.y);
 
+        if (y > 3) {
+            alert("4랭크보다 위쪽에는 기물을 배치할 수 없습니다!");
+            return;
+        }
+
         if (cell.querySelector(".piece")) {
             console.log("이미 기물이 있는 칸입니다.");
             return;
