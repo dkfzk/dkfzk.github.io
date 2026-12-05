@@ -5,11 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="style.css">
-    <script src="js.js" defer></script>
+    <script src="data.js"></script>
+    <script src="anjs.js" defer></script>
 
 </head>
 
 <body>
+    <h2>여기에 뭐 넣지</h2>
     <p id="turn" style="text-align: left;">턴 없음</p>
     <div id="labapp">
         <div id="chessboard">
@@ -86,10 +88,10 @@
             <div data-x="5" data-y="0" class="square light"></div>
             <div data-x="6" data-y="0" class="square dark"></div>
             <div data-x="7" data-y="0" class="square light"></div>
-                    </div>
+        </div>
 
         <!-- 오른쪽 상점 -->
-        <div id="shopPanel" style="display: none;">
+        <div id="shopPanel">
 
             <div class="shop-header">
                 <h3>🛒 기물 상점</h3>
@@ -113,7 +115,7 @@
                         <span>기본 기물</span>
                         <b>🪙 10</b>
                     </div>
-                    <button class="shop-buy-button" data-piece="p" >구매</button>
+                    <button class="shop-buy-button" data-piece="p">구매</button>
                 </div>
 
                 <div class="shop-item">
@@ -123,7 +125,7 @@
                         <span>기동형 기물</span>
                         <b>🪙 30</b>
                     </div>
-                    <button class="shop-buy-button" data-piece="n" >구매</button>
+                    <button class="shop-buy-button" data-piece="n">구매</button>
                 </div>
 
                 <div class="shop-item">
@@ -133,32 +135,23 @@
                         <span>대각선 특화 기물</span>
                         <b>🪙 30</b>
                     </div>
-                    <button class="shop-buy-button" data-piece="b" >구매</button>
-                </div>
-
-                <div class="shop-item">
-                    <div class="shop-piece">R</div>
-                    <div class="shop-info">
-                        <strong>룩</strong>
-                        <span>원거리 기물</span>
-                        <b>🪙 40</b>
-                    </div>
-                    <button class="shop-buy-button" data-piece="r" >구매</button>
+                    <button class="shop-buy-button" data-piece="b">구매</button>
                 </div>
 
             </div>
 
             <div class="shop-footer">
-                <span>구매한 기물은 이후 배치할 수 있습니다.</span>
             </div>
-
+            <button id="endTurnBtn" class="btn btn-outline-secondary" onclick="passWhiteTurn()">턴 넘기기</button>
+            <div class="shop-footer">
+            </div>
+            <button onclick="delchess()" class="btn btn-outline-secondary">기권</button>
         </div>
-        </div>
-        
     </div>
-    <button onclick="delchess()" class="btn btn-outline-secondary">기권</button>
-    
+    </div>
+
     <div style="text-align: left">
+        <h4>------------</h4>
         <h4>공격 상성</h4>
         <h5>단거리 기물은 원거리 딜에 강하고, 재빠른 성향에 약합니다.</h5>
         <h5>원거리 기물은 탱킹을 뚫기 어려워 하고, 재빠른 성향에 강합니다.</h5>

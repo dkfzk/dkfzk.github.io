@@ -1,0 +1,3060 @@
+let playerGold = 100;
+let turnCount = 0;
+
+// 이제 기존처럼 SHOP_CATALOG 등을 자유롭게 사용 가능합니다!
+
+// 가중치에 따라 상품 하나 추첨
+function weightedRandomPick(items) {
+    const totalWeight = items.reduce(
+        (sum, item) => sum + item.weight,
+        0
+    );
+
+    let random = Math.random() * totalWeight;
+
+    for (let i = 0; i < items.length; i++) {
+        random -= items[i].weight;
+
+        if (random < 0) {
+            return i;
+        }
+    }
+
+    return items.length - 1;
+}
+
+// 상점 상품 랜덤 갱신
+function refreshShop() {
+    const shopItems = document.querySelector(".shop-items");
+
+    if (!shopItems) return;
+
+    // 원본 목록은 유지하고 복사본으로 추첨
+    const pool = [...SHOP_CATALOG];
+    const selectedItems = [];
+
+    // 중복 없이 상품 추첨
+    while (
+        selectedItems.length < SHOP_SLOT_COUNT &&
+        pool.length > 0
+    ) {
+        const index = weightedRandomPick(pool);
+
+        selectedItems.push(pool[index]);
+        pool.splice(index, 1);
+    }
+
+    // 상점 HTML 생성
+    shopItems.innerHTML = selectedItems.map(item => `
+        <div class="shop-item">
+            <div class="shop-piece">${item.symbol}</div>
+
+            <div class="shop-info">
+                <strong>${item.name}</strong>
+                <span>${item.description}</span>
+                <b>🪙 ${item.price}</b>
+            </div>
+
+            <button
+                class="shop-buy-button"
+                data-piece="${item.piece}"
+                data-price="${item.price}"
+            >
+                구매
+            </button>
+        </div>
+    `).join("");
+
+    console.log(
+        "상점 갱신:",
+        selectedItems.map(item => item.name)
+    );
+}
+
+// 한 번에 상점에 표시할 상품 개수
+const SHOP_SLOT_COUNT = 3;
+
+let whiteQueue = [];
+let blackQueue = [];
+const MAX_QUEUE = 3;
+
+let placementMode = false;
+let selectedShopPiece = null;
+
+let blackPlan = [];
+
+let picee
+
+const reservedPieces = new Set();      // 예약된 기물
+const reservedCells = new Map();       // "x,y" -> 예약 정보
+
+let reserving = true;
+
+let virtualBoard = [];
+
+let lang = ''
+let selectedX = null;
+let selectedY = null;
+let selectedPiece = null;
+let pinx = null;
+let piny = null;
+let origin = 0;
+const movementByType = {};
+const dslVars = {};
+let turn = null;
+let jx = null;
+let jy = null;
+let jnx = null;
+let jny = null;
+let jcx;
+let jcy;
+let lmplett;
+let lmpletc;
+
+let generatedMoves = [];
+
+force = null
+
+function rollDice() {
+    return Math.floor(Math.random() * 6);
+}
+
+async function canCapture(attacker, defender) {
+    if (!attacker || !defender) return true;
+
+    const atkStat = pieceStat[attacker.dataset.type];
+    const defStat = pieceStat[defender.dataset.type];
+
+    if (!atkStat || !defStat) return false;
+
+    const atkDice = rollDice();
+    const defDice = rollDice();
+
+    // 상성 보정 계산
+    const matchupBonus = getMatchupBonus(attacker, defender);
+
+    const atk = {
+        dice: atkDice + 1,
+        matchup: matchupBonus,
+        value: atkStat.atk + atkStat.atkDice[atkDice] + matchupBonus
+    };
+
+    const def = {
+        dice: defDice + 1,
+        value: defStat.def + defStat.defDice[defDice]
+    };
+
+    const success = atk.value > def.value;
+
+    console.log("공격 결과:", atk.value);
+    console.log("방어 결과:", def.value);
+    console.log("전투 결과:", success);
+
+    // 클릭할 때까지 여기서 대기
+    await showCombatResult(
+        attacker,
+        defender,
+        atk,
+        def,
+        success
+    );
+
+    return success;
+}
+
+
+
+
+
+
+function canReserveMore(color) {
+
+    const pieces = [...document.querySelectorAll(".piece")]
+        .filter(p =>
+            p.dataset.color.replace(/^tx/, "") === color &&
+            !reservedPieces.has(p)
+        );
+
+    for (const piece of pieces) {
+
+        const cell = piece.parentElement;
+        const x = Number(cell.dataset.x);
+        const y = Number(cell.dataset.y);
+
+        // 행마 생성
+        handlePieceClick(piece, x, y);
+
+        if (generatedMoves.length > 0) {
+            delMoves();
+            return true;
+        }
+
+        delMoves();
+    }
+
+    return false;
+}
+
+function drawBlackArrow(piece, targetCell) {
+
+    const board = document.getElementById("chessboard");
+    const canvas = document.getElementById("arrowCanvas");
+
+    if (!board || !canvas) return;
+
+    const ctx = canvas.getContext("2d");
+
+    const b = board.getBoundingClientRect();
+    const p = piece.getBoundingClientRect();
+    const t = targetCell.getBoundingClientRect();
+
+    const x1 = p.left + p.width / 2 - b.left;
+    const y1 = p.top + p.height / 2 - b.top;
+
+    const x2 = t.left + t.width / 2 - b.left;
+    const y2 = t.top + t.height / 2 - b.top;
+
+    //------------------------------------
+    // 곡선 계산
+    //------------------------------------
+
+    const mx = (x1 + x2) / 2;
+    const my = (y1 + y2) / 2 - 25;
+
+    //------------------------------------
+    // 화살촉이 선분을 먹지 않도록
+    //------------------------------------
+
+    const angle = Math.atan2(y2 - my, x2 - mx);
+
+    const head = 14;
+
+    const endX = x2 - Math.cos(angle) * (head - 2);
+    const endY = y2 - Math.sin(angle) * (head - 2);
+
+    //------------------------------------
+    // 선
+    //------------------------------------
+
+    ctx.save();
+
+    ctx.strokeStyle = "red";
+    ctx.lineWidth = 4;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(mx, my, endX, endY);
+    ctx.stroke();
+
+    //------------------------------------
+    // 화살촉
+    //------------------------------------
+
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+
+    ctx.lineTo(
+        x2 - head * Math.cos(angle - Math.PI / 6),
+        y2 - head * Math.sin(angle - Math.PI / 6)
+    );
+
+    ctx.lineTo(
+        x2 - head * Math.cos(angle + Math.PI / 6),
+        y2 - head * Math.sin(angle + Math.PI / 6)
+    );
+
+    ctx.closePath();
+
+    ctx.fillStyle = "red";
+    ctx.fill();
+
+    ctx.restore();
+}
+
+function setchess() {
+
+    for (let dy = 7; dy > -1; dy--) {
+        for (let dx = 7; dx > -1; dx--) {
+            const ddiv = document.querySelector(`div[data-x="${dx}"][data-y="${dy}"]`);
+            ddiv.dataset.bpower = 0
+            ddiv.dataset.wpower = 0
+            ddiv.innerHTML = '';
+        }
+        dx = 8
+    }
+
+    force = `uset(w,k,4,0)
+    uset(w,p,3,1)uset(w,p,4,1)
+    set(b,k,4,7)
+    uset(b,p,3,6)uset(b,p,4,6)`
+    fmove()
+
+    lang = lang + langpl
+    const str = lang;
+    parseNewMovementFor(lang);
+
+    const timerId = setTimeout(() => {
+        yesturn();
+        refreshShop();
+    }, 100);
+
+}
+
+const NO_RESOLVE_COMMANDS = new Set([
+    "make",
+    "over",
+    "if",
+    "pp",
+    "outvar",
+]);
+
+function clearBlackPreview() {
+
+    const canvas = document.getElementById("arrowCanvas");
+
+    if (!canvas) return;
+
+    const ctx = canvas.getContext("2d");
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+function showBlackPreview() {
+
+    const board = document.getElementById("chessboard");
+    const canvas = document.getElementById("arrowCanvas");
+
+    canvas.width = board.clientWidth;
+    canvas.height = board.clientHeight;
+
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    for (const move of blackPlan) {
+
+        const cell = document.querySelector(
+            `div[data-x="${move.x}"][data-y="${move.y}"]`
+        );
+
+        if (!cell) continue;
+
+        drawBlackArrow(move.piece, cell);
+    }
+    turn = 'w'
+}
+
+async function executeBlackPlan() {
+
+    clearBlackPreview();
+
+    for (const move of blackPlan) {
+
+        // 이미 잡힌 기물은 실행하지 않는다.
+        if (!move.piece.isConnected)
+            continue;
+
+        if (!document.body.contains(move.piece))
+            continue;
+
+        selectedPiece = move.piece;
+
+        const cell = move.piece.parentElement;
+
+        if (!cell)
+            continue;
+
+        selectedX = Number(cell.dataset.x);
+        selectedY = Number(cell.dataset.y);
+
+        await move.exec();
+
+        await new Promise(r => setTimeout(r, 250));
+    }
+
+    blackPlan = [];
+
+    turn = "w";
+    document.getElementById("turn").innerText = "백턴";
+
+    await makeBlackPlan();
+}
+
+function removeReservedMoves() {
+
+    for (const [key] of reservedCells) {
+
+        const [x, y] = key.split(",").map(Number);
+
+        const cell = document.querySelector(
+            `div[data-x="${x}"][data-y="${y}"]`
+        );
+
+        if (!cell) continue;
+
+        if (!cell._moves) continue;
+
+        cell._moves.forEach(m => m.node.remove());
+
+        delete cell._moves;
+        delete cell._activeMove;
+    }
+}
+
+async function blackAI3() {
+
+    const usedPieces = new Set();
+
+    for (let i = 0; i < 3; i++) {
+        await blackAI(usedPieces);
+        await new Promise(r => setTimeout(r, 250));
+    }
+
+    turn = "w";
+    document.getElementById("turn").innerText = "백턴";
+}
+
+
+async function makeBlackPlan() {
+
+    blackPlan = [];
+
+    const usedPieces = new Set();
+
+    await aiSummonPiece();
+
+    // 이미 예약된 목적지
+    const reservedTargets = new Set();
+
+    while (blackPlan.length < 3) {
+
+        const move = await blackAI(usedPieces, reservedTargets);
+
+        if (!move)
+            break;
+
+        const key = `${move.x},${move.y}`;
+
+        // 혹시 중복이 들어오면 무시
+        if (reservedTargets.has(key))
+            continue;
+
+        reservedTargets.add(key);
+        blackPlan.push(move);
+        turn = 'w'
+    }
+
+    showBlackPreview();
+}
+
+async function blackAI(usedPieces, reservedTargets) {
+    turn = 'b'
+    let bestMove = null;
+    let bestScore = -999999;
+
+    const pieces = [...document.querySelectorAll(".piece")]
+        .filter(p =>
+            p.dataset.color === "b" &&
+            !usedPieces.has(p)
+        )
+        .sort(() => Math.random() - 0.5);
+
+    for (const piece of pieces) {
+
+        if (piece.dataset.color !== "b")
+            continue;
+
+        const cell = piece.parentElement;
+        const x = Number(cell.dataset.x);
+        const y = Number(cell.dataset.y);
+
+        await handlePieceClick(piece, x, y);
+
+        for (const move of generatedMoves) {
+
+            const node = move.node;
+
+            const tx = Number(node.parentElement.dataset.x);
+            const ty = Number(node.parentElement.dataset.y);
+
+            const key = `${tx},${ty}`;
+
+            // 이미 다른 흑 기물이 예약한 칸이면 후보 제외
+            if (reservedTargets.has(key))
+                continue;
+
+            let score = 0;
+
+            if (node.classList.contains("move"))
+                score += 50;
+
+            if (node.classList.contains("shift"))
+                score += 40;
+
+            if (node.classList.contains("take") ||
+                node.classList.contains("take-move") ||
+                node.classList.contains("take-jump")) {
+                score += 100;
+            }
+
+            // 🎯 [개선 포인트] 상점 가격과 전투 승률을 고려한 공격 평가
+            if (
+                node.classList.contains("take") ||
+                node.classList.contains("take-move") ||
+                node.classList.contains("shift") ||
+                node.classList.contains("take-jump")
+            ) {
+                const target = node.parentElement.querySelector(".piece");
+
+                if (target) {
+                    const targetType = target.dataset.type;
+
+                    // 1. 상점에서 책정된 기물의 가격(가치) 가져오기
+                    const pieceValue = getPieceValue(targetType);
+
+                    // 2. 전투 승률 계산 (0.0 ~ 1.0)
+                    const winRate = calculateWinRate(piece, target);
+
+                    // 3. 기대 가치 = (타겟 기물 상점 가격) × (승률)
+                    // 가치가 높고 이길 확률이 높을수록 점수가 크게 상승합니다.
+                    score += pieceValue * winRate * 3.0;
+
+                    // 4. 승률이 너무 낮을 경우(예: 35% 미만), 무모한 공격이므로 큰 페널티 부여
+                    if (winRate < 0.35) {
+                        score -= 300;
+                    }
+                }
+            }
+
+            score += Math.random() * 5; // 무작위성 부여
+
+            if (score > bestScore) {
+
+                bestScore = score;
+                picee = piece;
+                bestMove = {
+                    piece,
+                    x,
+                    y,
+                    className: node.className,
+                    targetX: tx,
+                    targetY: ty,
+                    exec: move.exec
+                };
+            }
+        }
+
+        delMoves();
+    }
+
+    if (!bestMove) {
+        return;
+    }
+
+    usedPieces.add(bestMove.piece);
+    return {
+        piece: bestMove.piece,
+        x: bestMove.targetX,
+        y: bestMove.targetY,
+        exec: bestMove.exec
+    };
+}
+
+
+async function queueMove(move) {
+    const queue = (turn === "w") ? whiteQueue : blackQueue;
+    const key = `${move.x},${move.y}`;
+
+    const isPlace = move.kind === "place";
+
+    // 일반 이동은 같은 기물을 중복 예약할 수 없음
+    if (!isPlace && reservedPieces.has(move.piece)) {
+        return;
+    }
+
+    // 목적지가 이미 예약되어 있는지 검사
+    if (reservedCells.has(key)) {
+        const old = reservedCells.get(key);
+
+        if (old.piece) {
+            old.piece.classList.remove("reserved");
+            old.piece.style.opacity = "";
+            old.piece.style.outline = "";
+            reservedPieces.delete(old.piece);
+        }
+
+        if (old.kind === "place") {
+            const oldCell = document.querySelector(
+                `div[data-x="${old.x}"][data-y="${old.y}"]`
+            );
+            oldCell?.classList.remove("reserved-placement");
+        }
+
+        const idx = queue.indexOf(old);
+        if (idx !== -1) queue.splice(idx, 1);
+
+        reservedCells.delete(key);
+    }
+
+    // 예약 등록
+    queue.push(move);
+    reservedCells.set(key, move);
+
+    if (isPlace) {
+        const cell = document.querySelector(
+            `div[data-x="${move.x}"][data-y="${move.y}"]`
+        );
+        cell?.classList.add("reserved-placement");
+
+    } else {
+        reservedPieces.add(move.piece);
+
+        move.piece.classList.add("reserved");
+        move.piece.style.opacity = "0.45";
+        move.piece.style.outline = "3px solid orange";
+    }
+
+    delMoves();
+
+    // 💡 변경 포인트: 3개가 꽉 찼을 때만 실행하던 것을 분리된 함수 호출로 변경
+    if (queue.length >= MAX_QUEUE) {
+        await executeQueue();
+    }
+}
+
+
+function delchess() {
+    for (let dy = 7; dy > -1; dy--) {
+        for (let dx = 7; dx > -1; dx--) {
+            const ddiv = document.querySelector(`div[data-x="${dx}"][data-y="${dy}"]`);
+            ddiv.innerHTML = '';
+        }
+        dx = 8
+    }
+    lang = lang + langpl
+    const str = lang;
+    parseNewMovementFor(lang);
+    const board = document.querySelector("#chessboard");
+    const overlay = document.createElement("div");
+    overlay.className = "combat-pause-overlay";
+    overlay.textContent = "게임 끝 - 클릭하면 재시작";
+
+    board.appendChild(overlay);
+
+    // 플레이어가 클릭할 때까지 대기
+    return new Promise(resolve => {
+        overlay.addEventListener("click", () => {
+            overlay.remove();
+            resolve();
+            setchess();
+        }, { once: true });
+    });
+
+}
+
+
+
+
+function ok() {
+    lang = document.getElementById("inp").value
+    lang = lang + langpl
+    const str = lang;
+    parseNewMovementFor(lang);
+
+    const tokens = callrc(lang);
+    console.log(tokens);
+}
+
+// --- 1) 명령어 파싱 ---
+function parseCalls(str) {
+    const callRegex = /([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)/g;
+    const results = [];
+    let match;
+
+    while ((match = callRegex.exec(str)) !== null) {
+        const name = match[1];
+        const argsRaw = match[2].trim();
+        const args = argsRaw
+            ? argsRaw.split(/\s*,\s*/).map(v => {
+                if (v.startsWith("@")) {
+                    return { raw: v.slice(1) }; // 치환 금지
+                }
+                return !isNaN(v) ? Number(v) : v;
+            })
+            : [];
+        results.push({ name, args });
+    }
+    return results;
+}
+
+function parseIfBlocks(str) {
+    const regex = /ifvaris\s*\(\s*([A-Za-z_]\w*)\s*,\s*([^)]+)\s*\)\s*\{([\s\S]*?)\}/g;
+    const results = [];
+    let match;
+
+    while ((match = regex.exec(str)) !== null) {
+        results.push({
+            varName: match[1],
+            value: !isNaN(match[2]) ? Number(match[2]) : match[2],
+            body: match[3].trim()
+        });
+    }
+
+    return results;
+}
+
+
+function evalCondition(cond) {
+    // 변수 치환
+    const expr = cond.replace(
+        /\b[a-zA-Z_][a-zA-Z0-9_]*\b/g,
+        name => (name in dslVars ? dslVars[name] : name)
+    );
+
+    try {
+        return Function(`"use strict"; return (${expr})`)();
+    } catch {
+        return false;
+    }
+}
+
+
+function parseNewMovementFor(lang) {
+    const regex = /newmovementfor\((\w+)\)\s*{([\s\S]*?)}/g;
+    let match;
+
+    while ((match = regex.exec(lang)) !== null) {
+        const type = match[1];
+        const body = match[2];
+
+        const calls = parseCalls(body); // 🔥 여기서 사용
+
+        if (!movementByType[type]) {
+            movementByType[type] = [];
+        }
+
+        movementByType[type].push(...calls);
+    }
+}
+
+
+
+// --- 2) 명령어 실행 함수 모음 (여기만 수정하면 계속 확장 가능!) ---
+const handlers = {
+
+    alert: (x) => {
+
+        alert(x);
+
+    },
+
+    takejump: (x, y, jqx, jqy) => {
+
+        if (x < 0 || x > 7 || y < 0 || y > 7) return;
+        const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+        if (!parentDiv) return;
+
+        let piece = parentDiv.querySelector(".piece"); // 해당 칸의 기물 확인
+
+        const colorKey = piece ? piece.dataset.color.replace(/^tx/, '') : null;
+        const selectedColor = selectedPiece.dataset.color.replace(/^tx/, '');
+
+        // 아군이면 막기
+        if (colorKey && colorKey === selectedColor) return;
+        //빈칸도 종료
+        if (!colorKey) return;
+
+        jx = jqx + x;
+        jy = jqy + y;
+        jnx = x
+        jny = y
+
+        if (jx < 0 || jx > 7 || jy < 0 || jy > 7) return;
+        let cell = document.querySelector(`div[data-x="${jx}"][data-y="${jy}"]`);
+        if (!cell) return;
+
+        piece = cell.querySelector(".piece");
+
+        if (!piece) {
+            console.log("Doing TAKE with", x, y);
+            let parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+            addMove(parentDiv, {
+                kind: "take-fake",
+            });
+            parentDiv = document.querySelector(`div[data-x="${jx}"][data-y="${jy}"]`);
+            addMove(cell, {
+                kind: "take-jump",
+                exec: () => handleJump(x, y)
+            });
+        }
+    },
+
+    move: (x, y) => {
+
+        console.log("handleMove");
+        console.log(selectedPiece);
+        console.log(selectedX, selectedY);
+
+        if (x < 0 || x > 7 || y < 0 || y > 7) return;
+        const cell = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+        if (!cell) return;
+
+        const piece = cell.querySelector(".piece");
+
+        if (!piece) {
+
+            console.log("Doing MOVE with", x, y);
+
+            addMove(cell, {
+                kind: "move",
+                exec: () => handleTakeMove(x, y)   // CSS 클래스 suffix
+            });
+        }
+    },
+
+    takemove: (x, y) => {
+        if (!selectedPiece) return;
+        if (x < 0 || x > 7 || y < 0 || y > 7) return;
+
+        const cell = document.querySelector(
+            `div[data-x="${x}"][data-y="${y}"]`
+        );
+        if (!cell) return;
+
+        const piece = cell.querySelector(".piece");
+
+
+        const colorKey = piece ? piece.dataset.color.replace(/^tx/, '') : null;
+        const selectedColor = selectedPiece.dataset.color.replace(/^tx/, '');
+
+        // 아군이면 막기
+        if (colorKey && colorKey === selectedColor) return;
+
+        console.log("Doing TAKEMOVE with", x, y);
+
+        // ✅ 행마 생성은 addMove만
+        addMove(cell, {
+            kind: "take-move",
+            exec: () => handleTakeMove(x, y)
+        });
+    },
+
+    take: (x, y) => {
+        if (x < 0 || x > 7 || y < 0 || y > 7) return;
+        const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+        if (!parentDiv) return;
+
+        const piece = parentDiv.querySelector(".piece"); // 해당 칸의 기물 확인
+
+        const colorKey = piece ? piece.dataset.color.replace(/^tx/, '') : null;
+        const selectedColor = selectedPiece.dataset.color.replace(/^tx/, '');
+
+        // 아군이면 막기
+        if (colorKey && colorKey === selectedColor) return;
+        //빈칸도 종료
+        if (!colorKey) return;
+        console.log("Doing TAKE with", x, y);
+        addMove(parentDiv, {
+            kind: "take",   // CSS 클래스 suffix
+            exec: () => handleTakeMove(x, y)
+        });
+    },
+
+    catch: (x, y) => {
+        if (!selectedPiece) return;
+        if (x < 0 || x > 7 || y < 0 || y > 7) return;
+
+        const parentDiv = document.querySelector(
+            `div[data-x="${x}"][data-y="${y}"]`
+        );
+        if (!parentDiv) return;
+
+        const piece = parentDiv.querySelector(".piece");
+        if (!piece) return;
+
+        const colorKey = piece.dataset.color.replace(/^tx/, '');
+        const selectedColor = selectedPiece.dataset.color.replace(/^tx/, '');
+
+        if (colorKey === selectedColor) return;
+
+        addMove(parentDiv, {
+            kind: "catch",   // CSS 클래스 suffix
+            exec: () => handleCatch(x, y)
+        });
+    },
+
+    void: (x, y) => {
+        if (x < 0 || x > 7 || y < 0 || y > 7) return;
+
+        console.log("Doing VOID with", x, y);
+        // 1. 새로운 p 태그 생성
+        const newChild = document.createElement("div");
+        newChild.setAttribute('class', 'move-node void');
+        // 2. 부모 div 찾기 (id가 parent인 경우)
+        const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+
+        // 3. 자식 태그로 추가
+        parentDiv.appendChild(newChild);
+    },
+
+    shiftall: (mode, pawn) => {
+        if (!selectedPiece) return;
+        console.log(mode, pawn, "쉽올")
+        if (mode == 0) {
+            for (let y = 0; y < 8; y++) {
+                for (let x = 0; x < 8; x++) {
+                    const cell = document.querySelector(
+                        `div[data-x="${x}"][data-y="${y}"]`
+                    );
+                    if (!cell) continue;
+
+
+                    const piece = cell.querySelector(".piece");
+                    if (!piece) continue;
+                    const whattp = piece.dataset.type
+
+
+                    if (piece === selectedPiece) continue;
+                    if (whattp == pawn && pawn !== null) continue;
+
+                    addMove(cell, {
+                        kind: "shift",   // CSS 클래스 suffix
+                        exec: () => handleShift(x, y)
+                    });
+                }
+            }
+        }
+        if (mode == 1) {
+            const selectedColor =
+                selectedPiece.dataset.color?.replace(/^tx/, '');
+            for (let y = 0; y < 8; y++) {
+                for (let x = 0; x < 8; x++) {
+                    const cell = document.querySelector(
+                        `div[data-x="${x}"][data-y="${y}"]`
+                    );
+                    if (!cell) continue;
+
+                    const piece = cell.querySelector(".piece");
+                    if (!piece) continue;
+                    const whattp = piece.dataset.type
+
+
+                    if (piece === selectedPiece) continue;
+                    if (whattp == pawn && pawn !== null) continue;
+
+                    const colorKey =
+                        piece.dataset.color?.replace(/^tx/, '');
+
+                    if (colorKey !== selectedColor) continue;
+
+                    addMove(cell, {
+                        kind: "shift",   // CSS 클래스 suffix
+                        exec: () => handleShift(x, y)
+                    });
+                }
+            }
+        }
+        if (mode == 2) {
+            const selectedColor =
+                selectedPiece.dataset.color?.replace(/^tx/, '');
+            for (let y = 0; y < 8; y++) {
+                for (let x = 0; x < 8; x++) {
+                    const cell = document.querySelector(
+                        `div[data-x="${x}"][data-y="${y}"]`
+                    );
+                    if (!cell) continue;
+
+                    const piece = cell.querySelector(".piece");
+                    if (!piece) continue;
+                    const whattp = piece.dataset.type
+
+                    if (piece === selectedPiece) continue;
+                    if (whattp == pawn && pawn !== null) continue;
+
+                    const colorKey =
+                        piece.dataset.color?.replace(/^tx/, '');
+
+                    if (colorKey === selectedColor) continue;
+
+                    addMove(cell, {
+                        kind: "shift",   // CSS 클래스 suffix
+                        exec: () => handleShift(x, y)
+                    });
+                }
+            }
+        }
+    },
+
+    shift: (x, y, mode, pawn) => {
+        if (!selectedPiece) {
+            console.log("셀피없음");
+            return;
+        }
+        if (x < 0 || x > 7 || y < 0 || y > 7) return;
+
+        const parentDiv = document.querySelector(
+            `div[data-x="${x}"][data-y="${y}"]`
+        );
+        if (!parentDiv) return;
+
+        const selectedColor =
+            selectedPiece.dataset.color?.replace(/^tx/, '');
+
+        const piece = parentDiv.querySelector(".piece");
+        if (!piece) return;
+        const whattp = piece.dataset.type
+
+        if (piece === selectedPiece) return;
+        if (mode == 0) {
+            console.log("mode 0")
+            if (whattp == pawn && pawn !== null) return;
+        }
+        else if (mode == 1) {
+            console.log("mode 1")
+            const colorKey = piece.dataset.color?.replace(/^tx/, '');
+            if (colorKey !== selectedColor) return;
+            if (whattp == pawn && pawn !== null) return;
+        }
+        else if (mode == 2) {
+            console.log("mode 2")
+            const colorKey = piece.dataset.color?.replace(/^tx/, '');
+            if (colorKey === selectedColor) return;
+            if (whattp == pawn && pawn !== null) return;
+        }
+
+        addMove(parentDiv, {
+            kind: "shift",   // CSS 클래스 suffix
+            exec: () => handleShift(x, y)
+        });
+    },
+
+    shiftjump: (x, y, x2, y2, x3, y3, mode) => {
+        if (!selectedPiece) {
+            console.log("셀피없음");
+            return;
+        }
+        if (x < 0 || x > 7 || y < 0 || y > 7) return;
+
+        let parentDiv = document.querySelector(
+            `div[data-x="${x}"][data-y="${y}"]`
+        );
+        if (!parentDiv) return;
+
+        let selectedColor =
+            selectedPiece.dataset.color?.replace(/^tx/, '');
+
+        let piece = parentDiv.querySelector(".piece");
+
+
+        if (!piece) return;
+        if (piece === selectedPiece) return;
+        if (mode == 0) {
+            console.log("mode 0")
+        }
+        else if (mode == 1) {
+            console.log("mode 1")
+            let colorKey = piece.dataset.color?.replace(/^tx/, '');
+            if (colorKey === selectedColor) return;
+        }
+        else if (mode == 2) {
+            console.log("mode 2")
+            let colorKey = piece.dataset.color?.replace(/^tx/, '');
+            if (colorKey !== selectedColor) return;
+        }
+
+        if (!selectedPiece) {
+            console.log("셀피없음");
+            return;
+        }
+
+        x2 = x2 + selectedX
+        y2 = y2 + selectedY
+
+
+        const parentDiv2 = document.querySelector(
+            `div[data-x="${x2}"][data-y="${y2}"]`
+        );
+        if (!parentDiv2) return;
+        piece = parentDiv2.querySelector(".piece");
+        if (!piece || selectedPiece == piece) {
+
+            x3 = x3 + selectedX
+            y3 = y3 + selectedY
+
+            const parentDiv3 = document.querySelector(
+                `div[data-x="${x3}"][data-y="${y3}"]`
+            );
+            if (!parentDiv3) return;
+            piece = parentDiv3.querySelector(".piece");
+            if (!piece || selectedPiece == piece) {
+
+                addMove(parentDiv, {
+                    kind: "take-fake",   // CSS 클래스 suffix
+                });
+
+                addMove(parentDiv2, {
+                    kind: "jump-fake",   // CSS 클래스 suffix
+                });
+
+                console.log('sjjjjjjj', x, y, x2, y2, x3, y3)
+                addMove(parentDiv3, {
+                    kind: "shift-jump",
+                    data: {
+                        x1: x,
+                        y1: y,
+                        x2: x2,
+                        y2: y2,
+                        x3: x3,
+                        y3: y3
+                    },
+                    exec: (node) => {
+                        const d = node.dataset;
+                        handleShiftJump(
+                            +d.x1, +d.y1,
+                            +d.x2, +d.y2,
+                            +d.x3, +d.y3
+                        );
+                    }
+                });
+            }
+        }
+    },
+
+    hold: (x, y) => {
+        if (x < 0 || x > 7 || y < 0 || y > 7) return;
+
+        console.log("Doing HOLD with", x, y);
+        // 1. 새로운 p 태그 생성
+        const newChild = document.createElement("div");
+        newChild.setAttribute('class', 'move-node pause');
+        // 2. 부모 div 찾기 (id가 parent인 경우)
+        const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+
+        // 3. 자식 태그로 추가
+        parentDiv.appendChild(newChild);
+    },
+
+    block: (x, y) => {
+        if (x < 0 || x > 7 || y < 0 || y > 7) return;
+
+        console.log("Doing BLOCK with", x, y);
+        // 1. 새로운 p 태그 생성
+        const newChild = document.createElement("div");
+        newChild.setAttribute('class', 'move-node block');
+        // 2. 부모 div 찾기 (id가 parent인 경우)
+        const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+
+        // 3. 자식 태그로 추가
+        parentDiv.appendChild(newChild);
+    },
+
+    stop: (s) => {
+        return new Promise(resolve => {
+            console.log("STOP for " + s + " seconds");
+            setTimeout(() => {
+                console.log("STOP finished");
+                resolve();
+            }, s * 1000);
+        });
+    },
+
+    del: (x, y) => {
+        console.log("Doing DELETE with", x, y);
+
+        if (x === 'all') {
+            for (let dy = 0; dy < 8; dy++) {
+                for (let dx = 0; dx < 8; dx++) {
+                    const ddiv = document.querySelector(`div[data-x="${dx}"][data-y="${dy}"]`);
+                    ddiv.dataset.bpower = 0
+                    ddiv.dataset.wpower = 0
+                    ddiv.innerHTML = '';
+                }
+            }
+        } else {
+            const ddiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+            if (ddiv) ddiv.innerHTML = '';
+        }
+
+        // 즉시 완료되므로 Promise 필요 없음
+    },
+
+    emp: (x, y) => {
+        console.log("Doing EMP with", x, y);
+
+        const newChild = document.createElement("div");
+        newChild.setAttribute('class', 'emp');
+        const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+        parentDiv.appendChild(newChild);
+    },
+
+    longtakemove: (dx, dy) => {
+        const cells = repeatRay(selectedX, selectedY, dx, dy);
+
+        for (const c of cells) {
+
+            // 1️⃣ 빈 칸 → 이동 가능
+            if (!c.occupied) {
+                handlers.takemove(c.x, c.y);
+                continue;
+            }
+
+            // 2️⃣ 기물 있음
+            if (c.enemy) {
+                handlers.takemove(c.x, c.y);
+            }
+
+            // 3️⃣ 적이든 아군이든 여기서 중단
+            break;
+        }
+    },
+
+    longmove: (dx, dy) => {
+        const cells = repeatRay(selectedX, selectedY, dx, dy);
+
+        for (const c of cells) {
+
+            // 1️⃣ 빈 칸 → 이동 가능
+            if (!c.occupied) {
+                handlers.move(c.x, c.y);
+                continue;
+            }
+
+            // 2️⃣ 기물 있음
+            if (c.enemy) {
+
+            }
+
+            // 3️⃣ 적이든 아군이든 여기서 중단
+            break;
+        }
+    },
+
+    longtake: (dx, dy) => {
+        const cells = repeatRay(selectedX, selectedY, dx, dy);
+
+        for (const c of cells) {
+
+            // 1️⃣ 빈 칸 → 이동 가능
+            if (!c.occupied) {
+                continue;
+            }
+
+            // 2️⃣ 기물 있음
+            if (c.enemy) {
+                handlers.take(c.x, c.y);
+            }
+
+            // 3️⃣ 적이든 아군이든 여기서 중단
+            break;
+        }
+    },
+
+    longtakejump: (x, y) => {
+        console.log(jnx, jny);
+
+        jnx = jnx + x;
+        jny = jny + y;
+
+        console.log("eeee", x, y, jnx, jny);
+
+        let cells = repeatRay(selectedX, selectedY, x, y);
+
+
+        for (const c of cells) {
+
+            // 1️⃣ 빈 칸 → 이동 가능
+            if (!c.occupied) {
+                continue;
+            }
+
+            // 2️⃣ 기물 있음
+            if (c.enemy) {
+                console.log("Doing TAKE with", c.x, c.y);
+                // 1. 새로운 p 태그 생성
+                newChild = document.createElement("div");
+                newChild.setAttribute('class', 'move-node take-fake');
+                // 2. 부모 div 찾기 (id가 parent인 경우)
+                parentDiv = document.querySelector(`div[data-x="${c.x}"][data-y="${c.y}"]`);
+                jcx = c.x
+                jcy = c.y
+                // 3. 자식 태그로 추가
+                parentDiv.appendChild(newChild);
+
+                let cells = repeatRay(jcx, jcy, x, y);
+
+                for (const c of cells) {
+
+                    // 1️⃣ 빈 칸 → 이동 가능
+                    if (!c.occupied) {
+                        console.log("Doing JMUP with", c.x, c.y);
+                        // 1. 새로운 p 태그 생성
+                        newChild = document.createElement("div");
+                        newChild.setAttribute('class', 'move-node take-jump-long');
+                        newChild.setAttribute('data-tx', jcx);
+                        newChild.setAttribute('data-ty', jcy);
+                        // 2. 부모 div 찾기 (id가 parent인 경우)
+                        parentDiv = document.querySelector(`div[data-x="${c.x}"][data-y="${c.y}"]`);
+                        // 3. 자식 태그로 추가
+                        parentDiv.appendChild(newChild);
+                        continue;
+                    }
+
+                    if (c.enemy) {
+                        continue;
+                    }
+
+                    break;
+                }
+            }
+
+            // 3️⃣ 적이든 아군이든 여기서 중단
+            break;
+        }
+
+
+
+    },
+
+
+
+
+    moveorigin: (dx, dy) => {
+        if (selectedX == null || selectedY == null) {
+            throw "__STOP_MOVEMENT__";
+        }
+
+        // 새 좌표 계산
+        const tx = selectedX + dx;
+        const ty = selectedY + dy;
+
+        // 1) 체스판 범위를 벗어나는지 확인 (0 ~ 7)
+        if (tx < 0 || tx > 7 || ty < 0 || ty > 7) {
+            throw "__STOP_MOVEMENT__";
+        }
+
+        // 2) 이동하려는 칸에 기물이 있는지 확인 (멱 검사)
+        const cell = document.querySelector(`div[data-x="${tx}"][data-y="${ty}"]`);
+        if (!cell) {
+            throw "__STOP_MOVEMENT__";
+        }
+
+        const piece = cell.querySelector(".piece");
+        if (piece) {
+            // 기물이 가로막고 있다면(멱) 이 경로의 행마 생성 중단
+            throw "__STOP_MOVEMENT__";
+        }
+
+        origin = 1;
+        selectedX = tx;
+        selectedY = ty;
+
+        console.log("ORIGIN moved to", selectedX, selectedY);
+    },
+
+    back: () => {
+        if (selectedX == null || selectedY == null || pinx == null || piny == null) return;
+        console.log(pinx, piny, "bbbbbbbbbbbbbbbbbbbbbbb")
+        selectedX = pinx
+        selectedY = piny
+        origin = 0
+
+        console.log("BACK to", selectedX, selectedY, pinx, piny);
+    },
+
+    make: (name, value) => {
+        dslVars[name] = value;
+        console.log("make" + name)
+    },
+
+    over: (name, value) => {
+        dslVars[name] = value;
+        console.log("over" + name + value + dslVars[name])
+    },
+
+    pp: (varName) => {
+        let or = dslVars[varName]
+        dslVars[varName] = dslVars[varName] + 1
+        let re = dslVars[varName]
+        console.log(or, re, "플플")
+    },
+
+    mm: (varName) => {
+        let or = dslVars[varName]
+        dslVars[varName] = dslVars[varName] - 1
+        let re = dslVars[varName]
+        console.log(or, re, "마마")
+    },
+
+    turn: (worb) => {
+        turn = worb
+    },
+
+
+    if: async (what, varName, x, y, ant, el) => {
+        if (what == 'pieceisthere' || what == 'pit') {
+            x = x + selectedX;
+            y = y + selectedY;
+            if (x > 7 || x < 0 || y > 7 || y < 0) return;
+
+            const cell = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+            if (cell && cell.querySelector(".piece")) {
+                dslVars[varName] = 1;
+            }
+        }
+
+        if (what == 'lastmovepiece' || what == 'lmp') {
+            if (lmplett === x && lmpletc === y) {
+                dslVars[varName] = 1;
+            }
+        }
+
+        if (what == 'run') {
+            if (dslVars[varName] == x) {
+                const calls = movementByType[y];
+                if (!calls) return;
+
+                for (const call of calls) {
+                    let resolved = call.args ? call.args.map(resolveArg) : [];
+                    let args;
+
+                    if (["make", "over", "outvar", "pp", "mm"].includes(call.name) || call.name.startsWith("long") || call.name.startsWith("moveorigin") || call.name.startsWith("shiftall")) {
+                        args = resolved;
+                    } else {
+                        args = resolved.map((v, i) => {
+                            if (typeof v !== "number") return v;
+                            if (i === 0) return selectedX + v;
+                            if (i === 1) return selectedY + v;
+                            return v;
+                        });
+                    }
+                    if (handlers[call.name]) {
+                        await handlers[call.name](...args);
+                    }
+                }
+            }
+        }
+
+        if (what == 'thisisnotmoved' || what == 'tinm') {
+            x = x + selectedX;
+            y = y + selectedY;
+            const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+            if (!parentDiv) return;
+            const piece = parentDiv.querySelector(".piece");
+            if (piece && piece.dataset.un == 'unmove') {
+                dslVars[varName] = 1;
+            }
+        }
+
+        if (what == 'thisiswhatpiece' || what == 'tiwp') {
+            x = x + selectedX;
+            y = y + selectedY;
+            const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+            if (!parentDiv) return;
+            const piece = parentDiv.querySelector(".piece");
+            if (!piece) return;
+            const wtp = piece.dataset.type;
+
+            if (wtp == ant && !el) {
+                dslVars[varName] = 1;
+            }
+            if (wtp == ant && el == '1') {
+                if (piece.dataset.un == 'unmove') dslVars[varName] = 1;
+            }
+            if (wtp == ant && el == '0') {
+                if (piece.dataset.un !== 'unmove') dslVars[varName] = 1;
+            }
+        }
+    },
+
+
+    outvar: (name) => {
+        console.log("out" + ", " + name + ", " + dslVars[name])
+    },
+
+
+    fin: () => {
+        throw "__STOP_MOVEMENT__";
+    },
+
+
+    set: (wb, wp, x, y, small) => {
+
+        console.log(
+            wb,
+            wb.length,
+            wb.split("").map(c => c.charCodeAt(0))
+        );
+
+        if (wb == 'txw') {
+            // 1. 새로운 p 태그 생성
+            const newChild = document.createElement("h1");
+            newChild.innerText = wp
+            console.log(wp)
+            newChild.setAttribute('class', 'txw');
+            if (small == 1) {
+                newChild.setAttribute('class', 'smalltxw');
+            }
+            newChild.classList.add("piece");
+            newChild.dataset.color = wb;
+            newChild.dataset.type = wp;
+            // 2. 부모 div 찾기 (id가 parent인 경우)
+            const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+
+            // 3. 자식 태그로 추가
+            parentDiv.appendChild(newChild);
+        }
+        else if (wb == 'txb') {
+            // 1. 새로운 p 태그 생성
+            const newChild = document.createElement("h1");
+            newChild.innerText = wp
+            newChild.setAttribute('class', 'txb');
+            if (small == 1) {
+                newChild.setAttribute('class', 'smalltxb');
+            }
+            newChild.classList.add("piece");
+            newChild.dataset.color = wb;
+            newChild.dataset.type = wp;
+            // 2. 부모 div 찾기 (id가 parent인 경우)
+            const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+
+            // 3. 자식 태그로 추가
+            parentDiv.appendChild(newChild);
+        }
+
+        else {
+            console.log("Doing place new piece with", x, y);
+            // 1. 새로운 p 태그 생성
+            const newChild = document.createElement("img");
+            newChild.classList.add("piece");
+            newChild.dataset.color = wb;
+            newChild.dataset.type = wp;
+
+            // 2. 부모 div 찾기 (id가 parent인 경우)
+            const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+            // 3. 자식 태그로 추가
+            parentDiv.appendChild(newChild);
+
+            const pieceSrc = {
+                w: {
+                    k: 'https://lab.en-passant.org/pieces/w_king.svg',
+                    q: 'https://lab.en-passant.org/pieces/w_queen.svg',
+                    r: 'https://lab.en-passant.org/pieces/w_rook.svg',
+                    b: 'https://lab.en-passant.org/pieces/w_bishop.svg',
+                    n: 'https://lab.en-passant.org/pieces/w_knight.svg',
+                    p: 'https://lab.en-passant.org/pieces/w_pawn.svg',
+                    dk: 'https://lh3.google.com/u/0/d/1wIMH6F-wL0XzKCo3Z4vRGmVi12P9sLvw=w1160-h878-iv1?auditContext=prefetch'
+                },
+                b: {
+                    k: 'https://lab.en-passant.org/pieces/b_king.svg',
+                    q: 'https://lab.en-passant.org/pieces/b_queen.svg',
+                    r: 'https://lab.en-passant.org/pieces/b_rook.svg',
+                    b: 'https://lab.en-passant.org/pieces/b_bishop.svg',
+                    n: 'https://lab.en-passant.org/pieces/b_knight.svg',
+                    p: 'https://lab.en-passant.org/pieces/b_pawn.svg',
+                    dk: 'https://lh3.google.com/u/0/d/10OU-iXlTRjjzrOUKdCwmmqs79yE2DrE-=w1920-h878-iv1?auditContext=forDisplay'
+                }
+            };
+
+            console.log("셋", wb, wp)
+            newChild.src = pieceSrc[wb][wp];
+
+            parentDiv.dataset.bpower = 0
+            parentDiv.dataset.wpower = 0
+
+        }
+    },
+
+    uset: (wb, wp, x, y) => {
+
+        console.log(
+            wb,
+            wb.length,
+            wb.split("").map(c => c.charCodeAt(0))
+        );
+
+        if (wb == 'txw') {
+            console.log("Doing BLOCK with", x, y);
+            // 1. 새로운 p 태그 생성
+            const newChild = document.createElement("h1");
+            newChild.innerText = wp
+            newChild.setAttribute('class', 'txw');
+            newChild.setAttribute('data-un', 'unmove');
+            newChild.classList.add("piece");
+            newChild.dataset.color = wb;
+            newChild.dataset.type = wp;
+            // 2. 부모 div 찾기 (id가 parent인 경우)
+            const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+
+            // 3. 자식 태그로 추가
+            parentDiv.appendChild(newChild);
+        }
+        else if (wb == 'txb') {
+            console.log("Doing BLOCK with", x, y);
+            // 1. 새로운 p 태그 생성
+            const newChild = document.createElement("h1");
+            newChild.innerText = wp
+            newChild.setAttribute('class', 'txb');
+            newChild.setAttribute('data-un', 'unmove');
+            newChild.classList.add("piece");
+            newChild.dataset.color = wb;
+            newChild.dataset.type = wp;
+            // 2. 부모 div 찾기 (id가 parent인 경우)
+            const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+
+            // 3. 자식 태그로 추가
+            parentDiv.appendChild(newChild);
+        }
+
+        else {
+            console.log("Doing place new piece with", x, y);
+            // 1. 새로운 p 태그 생성
+            const newChild = document.createElement("img");
+            newChild.setAttribute('data-un', 'unmove');
+            newChild.classList.add("piece");
+            newChild.dataset.color = wb;
+            newChild.dataset.type = wp;
+
+            // 2. 부모 div 찾기 (id가 parent인 경우)
+            const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+            // 3. 자식 태그로 추가
+            parentDiv.appendChild(newChild);
+
+            const pieceSrc = {
+                w: {
+                    k: 'https://lab.en-passant.org/pieces/w_king.svg',
+                    q: 'https://lab.en-passant.org/pieces/w_queen.svg',
+                    r: 'https://lab.en-passant.org/pieces/w_rook.svg',
+                    b: 'https://lab.en-passant.org/pieces/w_bishop.svg',
+                    n: 'https://lab.en-passant.org/pieces/w_knight.svg',
+                    p: 'https://lab.en-passant.org/pieces/w_pawn.svg',
+                    m: 'https://lab.en-passant.org/pieces/w_test2.svg'
+                },
+                b: {
+                    k: 'https://lab.en-passant.org/pieces/b_king.svg',
+                    q: 'https://lab.en-passant.org/pieces/b_queen.svg',
+                    r: 'https://lab.en-passant.org/pieces/b_rook.svg',
+                    b: 'https://lab.en-passant.org/pieces/b_bishop.svg',
+                    n: 'https://lab.en-passant.org/pieces/b_knight.svg',
+                    p: 'https://lab.en-passant.org/pieces/b_pawn.svg'
+                }
+            };
+
+            console.log("셋", wb, wp)
+            newChild.src = pieceSrc[wb][wp];
+
+        }
+    },
+    // 여기처럼 추가만 하면 됨
+    // jump: (h) => { ... }
+    // attack: (target) => { ... }
+};
+
+// --- 3) 명령어 실행 ---
+async function runCommands(input) {
+    const commands = parseCalls(input);
+
+    try {
+        for (const { name, args } of commands) {
+            if (!handlers[name]) continue;
+
+            let finalArgs;
+
+            if (NO_RESOLVE_COMMANDS.has(name)) {
+                // 🔥 변수 치환 안 함
+                finalArgs = args;
+            } else {
+                // 🔥 기존대로 변수 치환
+                finalArgs = args.map(resolveArg);
+            }
+
+            await handlers[name](...finalArgs);
+        }
+    } catch (e) {
+        if (e !== "__STOP_MOVEMENT__") {
+            throw e; // 진짜 에러는 다시 던짐
+        }
+        // __STOP_MOVEMENT__인 경우 조용히 종료 (무시)
+    }
+
+    console.log("runCommands 끝");
+}
+
+
+
+
+const State = {
+    IDLE: "idle",
+    PROMOTION: "promotion"
+};
+
+let currentState = State.IDLE;
+
+const shopPanel = document.getElementById("shopPanel");
+
+shopPanel.onclick = (e) => {
+    const button = e.target.closest(".shop-buy-button");
+
+    if (!button || !shopPanel.contains(button)) return;
+    if (placementMode) return;
+
+    const pieceType = button.dataset.piece;
+    console.log(button.dataset.price)
+    const price = Number(button.dataset.price);
+
+    if (!pieceType || !Number.isFinite(price)) {
+        console.error("상품 정보 오류:", pieceType, price);
+        return;
+    }
+
+    startPiecePlacement(pieceType, price);
+};
+
+chessboard.addEventListener("click", async (e) => {
+    if (currentState === State.PROMOTION) return;
+    // 🎯 가장 가까운 의미 있는 대상 찾기
+    const piece = e.target.closest(".piece");
+    const moveNode = e.target.closest(".move-node");
+
+    console.log("board click");
+
+    // 공통 좌표 추출 함수
+    function getXY(el) {
+        const cell = el.closest("div[data-x][data-y]");
+        return cell ? [+cell.dataset.x, +cell.dataset.y] : null;
+    }
+
+    if (placementMode) {
+        const cell = e.target.closest("div[data-x][data-y]");
+
+        if (!cell) return;
+
+        const x = Number(cell.dataset.x);
+        const y = Number(cell.dataset.y);
+
+        if (cell.querySelector(".piece")) {
+            console.log("이미 기물이 있는 칸입니다.");
+            return;
+        }
+
+        await queueMove({
+            kind: "place",
+            color: turn,
+            pieceType: selectedShopPiece,
+            x,
+            y,
+            small: 0
+        });
+
+        placementMode = false;
+        selectedShopPiece = null;
+
+        const td = document.getElementById("turn");
+        td.innerText = "백턴"
+
+        return;
+    }
+
+    // 1️⃣ 기물 클릭
+    if (piece) {
+        const pos = getXY(piece);
+        if (!pos) return;
+        const [x, y] = pos;
+        jnx = x
+        jny = y
+        handlePieceClick(piece, x, y);
+        return;
+    }
+
+    // 2️⃣ 이동 / 잡기 이동 클릭
+    if (moveNode) {
+
+        const pos = getXY(moveNode);
+        if (!pos) return;
+        const [x, y] = pos;
+
+        if (moveNode.classList.contains("take-move")) {
+            await queueMove({
+                piece: selectedPiece,
+                x,
+                y,
+                exec: handleTakeMove
+            });
+            handleTxwPiece(0, 0, 0, 'end');
+        }
+        else if (moveNode.classList.contains("move")) {
+            await queueMove({
+                piece: selectedPiece,
+                x,
+                y,
+                exec: handleTakeMove
+            });
+            handleTxwPiece(0, 0, 0, 'end');
+        }
+        else if (moveNode.classList.contains("take")) {
+            await queueMove({
+                piece: selectedPiece,
+                x,
+                y,
+                exec: handleTakeMove
+            });
+            handleTxwPiece(0, 0, 0, 'end');
+        }
+        else if (moveNode.classList.contains("catch")) {
+            handleCatch(x, y);
+            handleTxwPiece(0, 0, 0, 'end');
+        }
+        else if (moveNode.classList.contains("shift")) {
+            handleShift(x, y);
+            handleTxwPiece(0, 0, 0, 'end');
+        }
+        else if (moveNode.classList.contains("take-jump")) {
+            handleJump(x, y);
+            handleTxwPiece(0, 0, 0, 'end');
+        }
+        else if (moveNode.classList.contains("take-jump-long")) {
+            const jxx = moveNode.dataset.tx
+            const jxy = moveNode.dataset.ty
+            handleJumplong(x, y, jxx, jxy);
+            handleTxwPiece(0, 0, 0, 'end');
+        }
+        else if (moveNode.classList.contains("shift-jump")) {
+            const sjx1 = moveNode.dataset.x1
+            const sjy1 = moveNode.dataset.y1
+            const sjx2 = moveNode.dataset.x2
+            const sjy2 = moveNode.dataset.y2
+            const sjx3 = moveNode.dataset.x3
+            const sjy3 = moveNode.dataset.y3
+
+            handleShiftjump(sjx1, sjy1, sjx2, sjy2, sjx3, sjy3);
+            handleTxwPiece(0, 0, 0, 'end');
+        }
+        else if (moveNode.classList.contains("take-fake")) {
+            if (turn == 'w') {
+                console.log("이제 흑턴");
+                const td = document.getElementById("turn");
+                td.innerText = "흑턴"
+            }
+            else if (turn == 'b') {
+                console.log("이제 백턴");
+                const td = document.getElementById("turn");
+                td.innerText = "백턴"
+            }
+        }
+        else if (moveNode.classList.contains("jump-fake")) {
+            if (turn == 'w') {
+                console.log("이제 흑턴"); leMove
+                const td = document.getElementById("turn");
+                td.innerText = "흑턴"
+            }
+            else if (turn == 'b') {
+                console.log("이제 백턴");
+                const td = document.getElementById("turn");
+                td.innerText = "백턴"
+            }
+        }
+    }
+
+    else {
+        delMoves()
+    }
+});
+
+let whitep;
+
+function killPiece(x, y) {
+
+    // 기존 제거
+    delpieces(x, y);
+
+    // 예약기물이라면 예약 취소
+    for (const queue of [whiteQueue, blackQueue]) {
+
+        for (let i = queue.length - 1; i >= 0; i--) {
+
+            const m = queue[i];
+
+            if (m.toX == x && m.toY == y) {
+
+                if (m.piece && document.body.contains(m.piece)) {
+                    m.piece.style.visibility = "";
+                    m.piece.classList.remove("reserved");
+                }
+
+                queue.splice(i, 1);
+            }
+        }
+    }
+
+    // 예약칸 갱신
+    rebuildReservedCells();
+}
+
+async function handleTakeMove(x, y) {
+    const type = selectedPiece.dataset.type;
+    const color = selectedPiece.dataset.color;
+
+    console.log(x, y, selectedX, selectedY, type, color);
+
+    delMoves();
+
+    // 기존 delpieces 대신 이것
+
+    const cell = document.querySelector(
+        `div[data-x="${x}"][data-y="${y}"]`
+    );
+
+    console.log("목적지 좌표:", x, y);
+    console.log("찾은 셀:", cell);
+    console.log("셀 내부 HTML:", cell?.innerHTML);
+
+    const defender = cell?.querySelector(".piece");
+
+    console.log("방어 기물:", defender);
+
+    if (defender) {
+        const result = await canCapture(selectedPiece, defender);
+
+        if (!result) {
+            delMoves();
+            return;
+        }
+    }
+
+    killPiece(x, y);
+
+    if (color === 'w' && type === 'p' && y === 7) {
+        e4 = Math.random() * 15
+        if (e4 > -1) {
+            force = `del(${selectedX}, ${selectedY})set(${color}, n,${x}, ${y})`;
+        }
+        if (e4 > 3) {
+            force = `del(${selectedX}, ${selectedY})set(${color}, b,${x}, ${y})`;
+        }
+        if (e4 > 5) {
+            force = `del(${selectedX}, ${selectedY})set(${color}, r,${x}, ${y})`;
+        }
+        if (e4 > 9) {
+            force = `del(${selectedX}, ${selectedY})set(${color}, q,${x}, ${y})`;
+        }
+        fmove();
+        return;
+    }
+
+
+    if (color === 'b' && type === 'p' && y === 0) {
+        e4 = Math.random() * 15
+        if (e4 > -1) {
+            force = `del(${selectedX}, ${selectedY})set(${color}, n,${x}, ${y})`;
+        }
+        if (e4 > 3) {
+            force = `del(${selectedX}, ${selectedY})set(${color}, b,${x}, ${y})`;
+        }
+        if (e4 > 5) {
+            force = `del(${selectedX}, ${selectedY})set(${color}, r,${x}, ${y})`;
+        }
+        if (e4 > 9) {
+            force = `del(${selectedX}, ${selectedY})set(${color}, q,${x}, ${y})`;
+        }
+        fmove();
+    } else {
+        force = `del(${selectedX}, ${selectedY})set(${color}, ${type},${x}, ${y})`;
+        fmove();
+    }
+}
+
+async function handleMove(x, y) {
+    console.log("handleMove 직접 호출");
+    handleTakeMove(x, y);
+}
+
+async function handleTake(x, y) {
+    handleTakeMove(x, y);
+}
+
+function handleJumplong(x, y, jxx, jxy) {
+    const type = selectedPiece.dataset.type;
+    const color = selectedPiece.dataset.color;
+    console.log(x, y, selectedX, selectedY, type, color)
+    delMoves()
+    force = `del(${selectedX}, ${selectedY})del(${jxx}, ${jxy})`
+    fmove()
+    force = `set(${color}, ${type}, ${x}, ${y})`
+    fmove()
+}
+
+function handleJump(x, y) {
+    const type = selectedPiece.dataset.type;
+    const color = selectedPiece.dataset.color;
+    console.log(x, y, selectedX, selectedY, type, color, jnx, jny)
+    delMoves()
+    delpieces(x, y)
+    force = `del(${selectedX}, ${selectedY})del(${jnx}, ${jny})set(${color}, ${type}, ${jx}, ${jy})`
+    fmove()
+}
+
+
+function handleCatch(x, y) {
+    const type = selectedPiece.dataset.type;
+    const color = selectedPiece.dataset.color;
+    console.log(x, y, selectedX, selectedY, type, color)
+    delMoves()
+    delpieces(x, y)
+}
+
+function handleShift(x, y) {
+    const type = selectedPiece.dataset.type;
+    const color = selectedPiece.dataset.color;
+    const parentDiv = document.querySelector(
+        `div[data-x="${x}"][data-y="${y}"]`
+    );
+    if (!parentDiv) return;
+
+    const anpiece = parentDiv.querySelector(".piece");
+    const antype = anpiece.dataset.type;
+    const ancolor = anpiece.dataset.color;
+    console.log(x, y, selectedX, selectedY, type, color, ancolor, antype + ' ㄷㄷㄷㄷㄷ')
+
+    delMoves()
+    delpieces(x, y)
+    force = `del(${y}, ${x})set(${ancolor}, ${antype},${selectedX}, ${selectedY})`
+    fmove()
+    if (antype === "p" && ancolor === "w" && selectedY === 7) {
+        startPromotion(selectedX, selectedY, ancolor);
+    }
+    // 검은색 폰이 0행(1번째 줄) 도달
+    if (antype === "p" && ancolor === "b" && selectedY === 0) {
+        startPromotion(selectedX, selectedY, ancolor);
+    }
+    force = `del(${selectedX}, ${selectedY})set(${color}, ${type}, ${x}, ${y})`
+    fmove()
+}
+
+function handleShiftjump(sjx1, sjy1, sjx2, sjy2, sjx3, sjy3) {
+
+    console.log("sj", sjx1, sjy1, sjx2, sjy2, sjx3, sjy3)
+
+    const type = selectedPiece.dataset.type;
+    const color = selectedPiece.dataset.color;
+
+
+
+    let parentDiv = document.querySelector(
+        `div[data-x="${sjx1}"][data-y="${sjy1}"]`
+    );
+    if (!parentDiv) return;
+    let tagpiece = parentDiv.querySelector(".piece")
+    let tagtype = tagpiece.dataset.type
+    let tagcolor = tagpiece.dataset.color
+
+    force = `del(${selectedX}, ${selectedY})`
+    fmove()
+    force = `del(${sjx1}, ${sjy1})set(${tagcolor}, ${tagtype}, ${sjx2}, ${sjy2})`
+    fmove()
+    force = `set(${color}, ${type}, ${sjx3}, ${sjy3})`
+    fmove()
+}
+
+async function handlePieceClick(piece, x, y) {
+    const color = piece.dataset.color;
+    const type = piece.dataset.type;
+
+
+    if (reservedPieces.has(piece)) {
+        console.log("예약된 기물");
+        return;
+    }
+
+    selectedPiece = piece;
+
+    selectedX = x;
+    selectedY = y;
+
+    if (color == 'w' && turn == 'b' || color == 'txw' && turn == 'b') {
+        console.log("백선 흑턴");
+        return;
+    }
+    if (color == 'b' && turn == 'w' || color == 'txb' && turn == 'w') {
+        console.log("흑선 백턴");
+        return;
+    }
+
+    pinx = x;
+    piny = y;
+
+    console.log("기물:", color, type, "위치:", x, y);
+    pinx = x
+    piny = y
+
+    if (type === "k") {
+        console.log("킹");
+        delMoves()
+        selectedX = x
+        selectedY = y
+        force = `takemove(${x + 1}, ${y})takemove(${x - 1}, ${y})takemove(${x}, ${y + 1})takemove(${x}, ${y - 1})takemove(${x + 1}, ${y + 1})takemove(${x + 1}, ${y - 1})takemove(${x - 1}, ${y + 1})takemove(${x - 1}, ${y - 1})make(kingmove,0)if(tinm,kingmove,0,0)if(run,kingmove,1,ko)over(kingmove,0)`
+        await fmove()
+        removeReservedMoves();
+    }
+    else if (type === "q") {
+        console.log("퀸")
+        delMoves()
+        selectedX = x
+        selectedY = y
+        force = `longtakemove(1, 0)longtakemove(-1, 0)longtakemove(0, 1)longtakemove(0, -1)longtakemove(1, 1)longtakemove(1, -1)longtakemove(-1, 1)longtakemove(-1, -1)`
+        await fmove()
+        removeReservedMoves();
+    }
+    else if (type === "r") {
+        console.log("룩")
+        delMoves()
+        selectedX = x
+        selectedY = y
+        force = `longtakemove(1, 0)longtakemove(-1, 0)longtakemove(0, 1)longtakemove(0, -1)`
+        await fmove()
+        removeReservedMoves();
+    }
+    else if (type === "b") {
+        console.log("비숍")
+        delMoves()
+        selectedX = x
+        selectedY = y
+        force = `longtakemove(1, 1)longtakemove(1, -1)longtakemove(-1, 1)longtakemove(-1, -1)`
+        await fmove()
+        removeReservedMoves();
+    }
+    else if (type === "n") {
+        console.log("나이트")
+        delMoves()
+        selectedX = x
+        selectedY = y
+        // 불필요한 마지막 괄호 제거
+        force = `takemove(${x + 2}, ${y + 1})takemove(${x - 2}, ${y + 1})takemove(${x + 1}, ${y + 2})takemove(${x + 1}, ${y - 2})takemove(${x + 2}, ${y - 1})takemove(${x - 2}, ${y - 1})takemove(${x - 1}, ${y + 2})takemove(${x - 1}, ${y - 2})`
+        await fmove()
+        removeReservedMoves();
+    }
+    else if (type === "p") {
+        console.log("폰")
+        delMoves()
+        selectedX = x
+        selectedY = y
+        if (color === 'w') {
+            force = `make(wp,0)move(${x}, ${y + 1})take(${x + 1}, ${y + 1})take(${x - 1}, ${y + 1})if(tinm,wp,0,0)if(run,wp,1,wpm)`
+            await fmove()
+            removeReservedMoves();
+        }
+        else {
+            // wp -> bp 로 수정 및 불필요한 괄호 제거
+            force = `make(bp,0)move(${x}, ${y - 1})take(${x + 1}, ${y - 1})take(${x - 1}, ${y - 1})if(tinm,bp,0,0)if(run,bp,1,bpm)`
+            await fmove()
+            removeReservedMoves();
+        }
+    }
+    else {
+        console.log("엘스에 걸림");
+        handleTxwPiece(x, y, piece, type);
+    }
+
+    lmplett = type
+    lmpletc = color.replace(/^tx/, '')
+
+    console.log("handlePieceClick 끝");
+}
+
+async function fmove() {
+    return await runCommands(force);
+}
+
+async function callrc(text) {
+
+    text = stripMovementBlocks(text)
+
+    try {
+        await runCommands(text);
+    } catch (e) {
+        if (e !== "__STOP_MOVEMENT__") {
+            throw e; // 진짜 에러는 다시 던짐
+        }
+        // stop()이면 조용히 종료
+    }
+}
+
+function repeatRay(fromX, fromY, dx, dy) {
+
+    if (origin == 0 || origin == 1) {
+        if (!selectedPiece) return [];
+
+        const cells = [];
+
+        let x = fromX + (origin == 0 ? dx : 0);
+        let y = fromY + (origin == 0 ? dy : 0);
+
+        while (x >= 0 && x < 8 && y >= 0 && y < 8) {
+
+            const cell = document.querySelector(
+                `div[data-x="${x}"][data-y="${y}"]`
+            );
+
+            if (!cell) break;
+
+            const piece = cell.querySelector(".piece");
+
+            if (!piece) {
+                cells.push({ x, y, occupied: false });
+            }
+            else {
+                // 이동 예약된 기물인지 확인
+                const isReserved = reservedPieces.has(piece);
+
+                // 예약된 기물은 현재 위치에서 통과
+                if (isReserved) {
+                    x += dx;
+                    y += dy;
+                    continue;
+                }
+
+                const enemy =
+                    piece.dataset.color &&
+                    selectedPiece.dataset.color &&
+                    piece.dataset.color !== selectedPiece.dataset.color;
+
+                cells.push({
+                    x,
+                    y,
+                    occupied: true,
+                    enemy
+                });
+
+                break;
+            }
+
+            x += dx;
+            y += dy;
+        }
+
+        return cells;
+    }
+
+}
+
+
+
+
+
+
+
+
+
+function delMoves() {
+    document.querySelectorAll(".move-node").forEach(n => n.remove());
+
+    generatedMoves = [];
+
+    document.querySelectorAll("[data-x][data-y]").forEach(cell => {
+        delete cell._moves;
+        delete cell._activeMove;
+    });
+}
+
+
+function delpieces(x, y) {
+    const cell = document.querySelector(
+        `div[data-x="${x}"][data-y="${y}"]`
+    );
+    if (!cell) return;
+
+    const piece = cell.querySelector(".piece");
+    if (piece) {
+        // 플레이어(백)가 흑 기물을 잡았을 때 상점 코스트 절반 지급
+        if (selectedPiece && selectedPiece.dataset.color === 'w' && piece.dataset.color === 'b') {
+            const defType = piece.dataset.type;
+            const catalogItem = SHOP_CATALOG.find(item => item.piece === defType);
+            const price = catalogItem ? catalogItem.price : 0;
+            const reward = Math.floor(price / 2);
+
+            if (reward > 0) {
+                playerGold += reward;
+                const goldElement = document.getElementById("playerGold");
+                if (goldElement) {
+                    goldElement.innerText = playerGold;
+                }
+                console.log(`상대 기물 격파 보상: +${reward} 골드 획득!`);
+            }
+        }
+
+        piece.remove();
+
+        // 💡 기물이 제거된 직후 게임 종료 조건 검사 실행
+        checkGameEnd();
+    }
+}
+
+function promotion(x, y) {
+
+    console.log("승진중")
+
+    const parentDiv = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+    if (!parentDiv) return;
+
+    const piece = parentDiv.querySelector(".piece");
+
+    // 흰색 폰이 7행(8번째 줄) 도달
+    if (piece.dataset.type === "p" && piece.dataset.color === "w" && y === 7) {
+        startPromotion(piece, x, y);
+    }
+    // 검은색 폰이 0행(1번째 줄) 도달
+    else if (piece.dataset.type === "p" && piece.dataset.color === "b" && y === 0) {
+        startPromotion(piece, x, y);
+    }
+}
+
+function startPromotion(x, y, color) {
+    const pieces = ['q', 'r', 'b', 'n'];
+    let index = 0;
+
+    // 체스판 칸 기준으로 위치 계산
+    const cell = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+    if (!cell) return;
+
+    const rect = cell.getBoundingClientRect();
+
+    const container = document.createElement("div");
+    container.classList.add("promotion-container");
+    container.style.position = "absolute";
+    container.style.top = `${rect.top}px`;
+    container.style.left = `${rect.left}px`;
+    container.style.display = "flex";
+    container.style.gap = "2px"; // 버튼 간 간격
+    document.body.appendChild(container);
+
+    currentState = State.PROMOTION; // 선택 중 다른 클릭 차단
+
+    // 버튼 생성 함수
+    const createButton = (p) => {
+        const btn = document.createElement("button");
+        btn.style.width = "70px";
+        btn.style.height = "70px";
+        btn.style.fontSize = "20px";
+        btn.style.fontWeight = "bold";
+        btn.innerText = p;
+        btn.onclick = () => {
+            delpieces(x, y);
+            force = `set(${color},${p},${x},${y})`;
+            fmove();
+
+            clearInterval(interval); // 반복 종료
+            container.remove();      // UI 제거
+            currentState = State.IDLE; // 상태 복귀
+        }
+        container.appendChild(btn);
+    }
+
+    // 1️⃣ 첫 버튼 즉시 생성
+    createButton(pieces[index]);
+    index = (index + 1) % pieces.length;
+
+    // 2️⃣ 이후 3초마다 교체
+    const interval = setInterval(() => {
+        container.innerHTML = "";
+        createButton(pieces[index]);
+        index = (index + 1) % pieces.length;
+    }, 1500);
+}
+
+
+
+function removePromotionUI() {
+    document.querySelectorAll(".promotion-option").forEach(el => el.remove());
+}
+
+function handleTxwPiece(x, y, piece, type) {
+    selectedPiece = piece;
+    selectedX = x;
+    selectedY = y;
+    delMoves();
+
+    console.log("현재 기물 타입:", type);
+    console.log("전체 movementByType:", movementByType);
+
+    const calls = movementByType[type];
+    if (!calls) return;
+    console.log("헨들 도착");
+
+    // 명령어를 브랜치(방향)별로 안전하게 실행
+    for (const call of calls) {
+        if (!handlers[call.name]) continue;
+
+        let args;
+
+        if (call.name.startsWith("make") || call.name.startsWith("over") || call.name.startsWith("outvar") || call.name.startsWith("pp")) {
+            args = call.args;
+        }
+        else if (call.name.startsWith("long") || call.name.startsWith("moveorigin") || call.name.startsWith("shiftall")) {
+            args = call.args.map(resolveArg);
+        }
+        else {
+            const resolved = call.args.map(resolveArg);
+            args = resolved.map((v, i) => {
+                if (typeof v !== "number") return v;
+                if (i === 0) return selectedX + v;
+                if (i === 1) return selectedY + v;
+                return v;
+            });
+        }
+
+        // 🔥 각 핸들러 실행 시 __STOP_MOVEMENT__ 예외를 개별 처리
+        try {
+            handlers[call.name](...args);
+        } catch (e) {
+            if (e === "__STOP_MOVEMENT__") {
+                // moveorigin 등이 막혀서 멈춘 경우, 
+                // 다음 back()이 나올 때까지 또는 다음 방향으로 넘어가기 위해 상태를 원복하거나 스킵
+                // (만약 back 명령어가 아니라면 강제로 원점으로 돌리는 안전장치가 필요할 수 있습니다)
+                console.log("해당 방향 행마 중단:", call.name);
+            } else {
+                throw e; // 진짜 에러는 다시 던짐
+            }
+        }
+    }
+}
+
+function resolveArg(arg) {
+    if (arg && typeof arg === "object" && arg.raw) {
+        return arg.raw; // 🔥 무조건 문자열
+    }
+    if (arg && typeof arg === "string" && arg in dslVars) {
+        return dslVars[arg];
+    }
+    return arg;
+}
+
+function yesturn() {
+    turn = 'w'
+    const td = document.getElementById("turn");
+    td.innerText = "백턴"
+    makeBlackPlan()
+}
+
+handlers.haspiece = (x, y) => {
+    const cell = document.querySelector(
+        `div[data-x="${x}"][data-y="${y}"]`
+    );
+    if (!cell) return false;
+
+    return !!cell.querySelector(".piece");
+};
+
+function stripMovementBlocks(code) {
+    return code.replace(
+        /newmovementfor\([\s\S]*?\)\s*{[\s\S]*?}/g,
+        ""
+    );
+}
+
+function addMove(cell, { kind, exec, data }) {
+
+    const x = Number(cell.dataset.x);
+    const y = Number(cell.dataset.y);
+
+    //------------------------------------
+    // 예약된 칸이면 행마 생성 금지
+    //------------------------------------
+
+    if (reservedCells.has(`${x},${y}`))
+        return null;
+
+    //------------------------------------
+    // 같은 종류 행마 중복 생성 금지
+    //------------------------------------
+
+    if (!cell._moves) {
+        cell._moves = [];
+        cell._activeMove = 0;
+    }
+
+    if (
+        cell._moves.some(m =>
+            m.node.classList.contains(kind)
+        )
+    ) {
+        return null;
+    }
+
+    //------------------------------------
+
+    const index = cell._moves.length;
+
+    const node = document.createElement("div");
+    node.className = `move-node ${kind}`;
+    node.style.display = "none";
+
+    if (data) {
+        for (const [k, v] of Object.entries(data))
+            node.dataset[k] = v;
+    }
+
+    cell.appendChild(node);
+
+    const move = {
+        piece: selectedPiece,
+        node,
+        exec
+    };
+
+    cell._moves.push(move);
+
+    generatedMoves.push({
+        piece: selectedPiece,
+        cell,
+        node,
+        exec
+    });
+
+    if (index === 0)
+        node.style.display = "block";
+
+    node.addEventListener("contextmenu", e => {
+
+        e.preventDefault();
+
+        const moves = cell._moves;
+
+        if (moves.length <= 1)
+            return;
+
+        moves[cell._activeMove].node.style.display = "none";
+
+        cell._activeMove =
+            (cell._activeMove + 1) % moves.length;
+
+        moves[cell._activeMove].node.style.display = "block";
+
+    });
+
+    return node;
+}
+
+
+function rebuildReservedCells() {
+
+    reservedCells.clear();
+
+    const queue = (turn === "w") ? whiteQueue : blackQueue;
+
+    for (const move of queue) {
+
+        reservedCells.set(`${move.x},${move.y}`, move);
+
+    }
+
+}
+
+function showCombatResult(attacker, defender, atk, def, success) {
+    const board = document.querySelector("#chessboard");
+
+    if (!board) return Promise.resolve();
+
+    board.style.position = "relative";
+
+    const boardRect = board.getBoundingClientRect();
+    const atkRect = attacker.getBoundingClientRect();
+    const defRect = defender.getBoundingClientRect();
+
+    const createBadge = (text, x, y) => {
+        const badge = document.createElement("div");
+        badge.className = "combat-roll";
+        badge.textContent = text;
+
+        badge.style.position = "absolute";
+        badge.style.left = `${x}px`;
+        badge.style.top = `${y}px`;
+        badge.style.zIndex = "10001";
+
+        board.appendChild(badge);
+        return badge;
+    };
+
+    const atkBadge = createBadge(
+        `ATK 🎲 ${atk.value}`,
+        atkRect.left - boardRect.left,
+        atkRect.top - boardRect.top
+    );
+
+    const defBadge = createBadge(
+        `DEF 🎲 ${def.value}`,
+        defRect.left - boardRect.left,
+        defRect.top - boardRect.top
+    );
+
+    // 클릭 대기 화면
+    const overlay = document.createElement("div");
+    overlay.className = "combat-pause-overlay";
+    overlay.textContent = success
+        ? "전투 승리! 클릭하면 다음 움직임"
+        : "전투 패배! 클릭하면 다음 움직임";
+
+    board.appendChild(overlay);
+
+    // 플레이어가 클릭할 때까지 대기
+    return new Promise(resolve => {
+        overlay.addEventListener("click", () => {
+            overlay.remove();
+            atkBadge.remove();
+            defBadge.remove();
+
+            resolve();
+        }, { once: true });
+    });
+}
+
+function showBattlePreview(attacker, defender, mouseX, mouseY) {
+    if (!attacker || !defender) return;
+
+    const atkStat = pieceStat[attacker.dataset.type];
+    const defStat = pieceStat[defender.dataset.type];
+
+    if (!atkStat || !defStat) return;
+
+    // 💡 상점 카탈로그(SHOP_CATALOG)에서 기물 이름을 동적으로 찾아오는 함수
+    const getPieceDisplayName = (type) => {
+        // 킹(k) 등 상점에 없는 기본 기물 예외 처리
+        if (type === 'k') return "킹";
+
+        const catalogItem = SHOP_CATALOG.find(item => item.piece === type);
+        if (catalogItem) {
+            return `${catalogItem.name}`;
+        }
+        return type; // 카탈로그에 없으면 타입 그대로 출력
+    };
+
+    const atkName = getPieceDisplayName(attacker.dataset.type);
+    const defName = getPieceDisplayName(defender.dataset.type);
+
+    const combatNames = {
+        short: "단거리",
+        long: "원거리",
+        irre: "이레귤러",
+        atk: "공격적",
+        def: "수비적",
+        spe: "재빠른",
+        proed: "보호된"
+    };
+
+    // 공격자의 이동 유형
+    const atkType = atkStat.moveType || "미지정";
+
+    // 방어자의 방어 유형
+    const defType = defStat.defendType || "미지정";
+
+    const bonus = getMatchupBonus(attacker, defender);
+
+    const atkValues = atkStat.atkDice.map(
+        v => atkStat.atk + v + bonus
+    );
+
+    const defValues = defStat.defDice.map(
+        v => defStat.def + v
+    );
+
+    const atkMin = Math.min(...atkValues);
+    const atkMax = Math.max(...atkValues);
+    const defMin = Math.min(...defValues);
+    const defMax = Math.max(...defValues);
+
+    let wins = 0;
+    let total = 0;
+
+    for (const atk of atkValues) {
+        for (const def of defValues) {
+            total++;
+            if (atk > def) wins++;
+        }
+    }
+
+    const winRate = (wins / total * 100).toFixed(1);
+
+    let matchupText = "상성 보정 없음";
+    let matchupColor = "#aaa";
+
+    if (bonus > 0) {
+        matchupText = `상성 우위 +${bonus}`;
+        matchupColor = "#66e39a";
+    } else if (bonus < 0) {
+        matchupText = `상성 열위 ${bonus}`;
+        matchupColor = "#ff7777";
+    }
+
+    let preview = document.querySelector("#battle-preview");
+
+    if (!preview) {
+        preview = document.createElement("div");
+        preview.id = "battle-preview";
+        document.body.appendChild(preview);
+    }
+
+    preview.innerHTML = `
+        <div class="battle-preview-title">
+            ⚔ 전투 미리보기
+        </div>
+
+        <div class="battle-preview-stats">
+            <div>
+                <span>공격자</span>
+                <strong>${atkName}</strong>
+                <small>${combatNames[atkType] || atkType}</small>
+                <strong>${atkMin} ~ ${atkMax}</strong>
+            </div>
+
+            <span class="battle-vs">VS</span>
+
+            <div>
+                <span>방어자</span>
+                <strong>${defName}</strong>
+                <small>${combatNames[defType] || defType}</small>
+                <strong>${defMin} ~ ${defMax}</strong>
+            </div>
+        </div>
+
+        <div style="
+            text-align:center;
+            margin-top:10px;
+            color:${matchupColor};
+            font-weight:bold;
+        ">
+            ${matchupText}
+        </div>
+
+        <div class="battle-preview-rate">
+            승률
+            <strong>${winRate}%</strong>
+        </div>
+
+        <div class="battle-preview-detail">
+            승리 조합 ${wins} / ${total}
+        </div>
+    `;
+
+    preview.style.display = "block";
+
+    preview.style.left =
+        `${Math.max(5, Math.min(mouseX + 15, window.innerWidth - preview.offsetWidth - 5))}px`;
+
+    preview.style.top =
+        `${Math.max(5, Math.min(mouseY + 15, window.innerHeight - preview.offsetHeight - 5))}px`;
+}
+
+document.addEventListener("mousemove", (e) => {
+    if (!selectedPiece || !selectedPiece.isConnected) {
+        hideBattlePreview();
+        return;
+    }
+
+    const elements = document.elementsFromPoint(
+        e.clientX,
+        e.clientY
+    );
+
+    const target = elements.find(el =>
+        el.classList?.contains("piece")
+    );
+
+    if (!target || target === selectedPiece) {
+        hideBattlePreview();
+        return;
+    }
+
+    // 💡 공격자와 방어자의 진영(색상) 추출 ("txw" -> "w", "b" -> "b" 등)
+    const selColor = selectedPiece.dataset.color.replace(/^tx/, '');
+    const targetColor = target.dataset.color.replace(/^tx/, '');
+
+    // 색상이 같으면 전투 미리보기를 띄우지 않고 차단
+    if (selColor === targetColor) {
+        hideBattlePreview();
+        return;
+    }
+
+    showBattlePreview(
+        selectedPiece,
+        target,
+        e.clientX,
+        e.clientY
+    );
+});
+
+function hideBattlePreview() {
+    const preview = document.querySelector("#battle-preview");
+
+    if (preview) {
+        preview.style.display = "none";
+    }
+}
+
+function getMatchupBonus(attacker, defender) {
+    const atkStat = pieceStat[attacker.dataset.type];
+    const defStat = pieceStat[defender.dataset.type];
+
+    if (!atkStat || !defStat) return 0;
+
+    const moveType = atkStat.moveType;
+    const defendType = defStat.defendType;
+
+    if (!moveType || !defendType) return 0;
+
+    return combatMatchup[moveType]?.[defendType] ?? 0;
+}
+
+function startPiecePlacement(pieceType, price) {
+
+    // 자금 확인
+    if (playerGold < price) {
+        alert("자금이 부족합니다!");
+        return;
+    }
+
+    // 자금 차감
+    playerGold -= price;
+
+    // 화면 갱신
+    document.getElementById("playerGold").innerText = playerGold;
+
+    // 배치 모드 진입
+    placementMode = true;
+    selectedShopPiece = pieceType;
+    const td = document.getElementById("turn");
+    td.innerText = pieceType + "배치할 칸 선택"
+
+    console.log("구매 완료:", pieceType, price);
+    console.log("남은 자금:", playerGold);
+
+    delMoves();
+}
+
+
+
+setchess();
+
+// 1. 버튼 클릭 시 호출될 백 턴 넘기기 함수
+async function passWhiteTurn() {
+    // 백턴이 아니거나 승진 선택 중이면 무시
+    if (turn !== "w" || currentState === State.PROMOTION) return;
+
+    // 배치 모드였다면 취소 처리
+    if (placementMode) {
+        placementMode = false;
+        selectedShopPiece = null;
+    }
+
+    delMoves();
+    await executeQueue();
+}
+
+
+// 3. 실제 예약된 행동을 실행하고 턴을 넘기는 핵심 함수
+async function executeQueue() {
+    const queue = (turn === "w") ? whiteQueue : blackQueue;
+
+    for (const m of [...queue]) {
+        if (m.kind === "place") {
+            const cell = document.querySelector(
+                `div[data-x="${m.x}"][data-y="${m.y}"]`
+            );
+
+            try {
+                if (cell && !cell.querySelector(".piece")) {
+                    force = `set(@${m.color}, @${m.pieceType}, ${m.x}, ${m.y}, ${m.small})`;
+                    await fmove();
+                } else {
+                    console.warn("배치 실패: 해당 칸이 비어 있지 않습니다.");
+                }
+            } catch (error) {
+                console.error("예약 배치 실행 오류:", error);
+            } finally {
+                cell?.classList.remove("reserved-placement");
+                reservedCells.delete(`${m.x},${m.y}`);
+            }
+
+            await new Promise(r => setTimeout(r, 250));
+            continue;
+        }
+
+        const piece = m.piece;
+        selectedPiece = piece;
+
+        piece.classList.remove("reserved");
+        piece.style.opacity = "";
+        piece.style.outline = "";
+
+        const cell = piece.parentElement;
+
+        if (!cell) {
+            reservedPieces.delete(piece);
+            reservedCells.delete(`${m.x},${m.y}`);
+            continue;
+        }
+
+        selectedX = Number(cell.dataset.x);
+        selectedY = Number(cell.dataset.y);
+
+        try {
+            await m.exec(m.x, m.y);
+        } catch (error) {
+            console.error("예약 이동 실행 오류:", error);
+        } finally {
+            piece.classList.remove("reserved");
+            piece.style.opacity = "";
+            piece.style.outline = "";
+
+            reservedPieces.delete(piece);
+            reservedCells.delete(`${m.x},${m.y}`);
+        }
+
+        await new Promise(r => setTimeout(r, 250));
+    }
+
+    // 예약 초기화
+    queue.length = 0;
+    reservedPieces.clear();
+    reservedCells.clear();
+
+    document.querySelectorAll(".reserved-placement")
+        .forEach(cell => cell.classList.remove("reserved-placement"));
+
+    // 골드 보상
+    playerGold += 2;
+    document.getElementById("playerGold").innerText = playerGold;
+    console.log(`턴 종료 보상: +2 골드 / 현재 자금: ${playerGold}`);
+
+    // 흑 턴으로 전환 및 흑 AI 계획 실행
+    if (turn === "w") {
+        turn = "b";
+        document.getElementById("turn").innerText = "흑턴";
+        refreshShop();
+
+        await executeBlackPlan();
+    } else {
+        turn = "w";
+        document.getElementById("turn").innerText = "백턴";
+
+        await makeBlackPlan();
+    }
+}
+
+// 상점 카탈로그(SHOP_CATALOG)를 참조하여 기물의 가치(가격)를 동적으로 반환
+function getPieceValue(pieceType) {
+    if (pieceType === 'k') return 10000; // 킹은 게임 승리 조건이므로 최우선 가치
+    const catalogItem = SHOP_CATALOG.find(item => item.piece === pieceType);
+    return catalogItem ? catalogItem.price : 50; // 상점에 없는 기물은 기본 가치 50 부여
+}
+
+// 두 기물 간의 전투 승률(0.0 ~ 1.0)을 미리 계산
+function calculateWinRate(attacker, defender) {
+    if (!attacker || !defender) return 1.0;
+
+    const atkStat = pieceStat[attacker.dataset.type];
+    const defStat = pieceStat[defender.dataset.type];
+
+    if (!atkStat || !defStat) return 0.5;
+
+    const bonus = getMatchupBonus(attacker, defender);
+    const atkValues = atkStat.atkDice.map(v => atkStat.atk + v + bonus);
+    const defValues = defStat.defDice.map(v => defStat.def + v);
+
+    let wins = 0;
+    let total = 0;
+
+    for (const atk of atkValues) {
+        for (const def of defValues) {
+            total++;
+            if (atk > def) wins++;
+        }
+    }
+
+    return total > 0 ? (wins / total) : 0.5;
+}
+
+// 흑 AI가 빈 칸에 기물을 소환하는 함수
+async function aiSummonPiece() {
+    turnCount++; // 턴 수 증가
+    for (i = 0; i < 3; i++) {
+        // 💡 초반에는 소환 확률이 높고, 후반으로 갈수록 낮아짐 (최소 10% 보장)
+        // 예: 1턴일 때 약 85%, 10턴일 때 약 40%, 20턴 이후 약 10%
+        const summonProbability = Math.max(0.1, 1.00 - (turnCount * 0.05));
+
+        if (Math.random() > summonProbability) {
+            console.log(`AI 소환 스킵 (확률: ${(summonProbability * 100).toFixed(1)}%)`);
+            return;
+        }
+
+        // 흑 진영 쪽 빈 칸 찾기 (y좌표 5, 6, 7 행 중에서 무작위 탐색)
+        const emptyCells = [];
+        for (let y = 5; y <= 7; y++) {
+            for (let x = 0; x < 8; x++) {
+                const cell = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+                if (cell && !cell.querySelector(".piece")) {
+                    emptyCells.push({ x, y });
+                }
+            }
+        }
+
+        if (emptyCells.length === 0) return; // 빈 칸이 없으면 소환 불가
+
+        // 무작위 빈 칸 선택
+        const targetCell = emptyCells[Math.floor(Math.random() * emptyCells.length)];
+
+        // 상점 카탈로그 가중치(`weightedRandomPick`)를 이용해 소환할 기물 추첨
+        const catalogIndex = weightedRandomPick(SHOP_CATALOG);
+        const chosenPiece = SHOP_CATALOG[catalogIndex];
+
+        // 기물 소환 명령어 실행 (잔액 차감 없음)
+        force = `set(b, ${chosenPiece.piece}, ${targetCell.x}, ${targetCell.y})`;
+        await fmove();
+
+        console.log(`🤖 AI 소환 성공: [${chosenPiece.name}] 좌표 (${targetCell.x}, ${targetCell.y}) / 턴: ${turnCount}`);
+    }
+}
+
+// 게임 종료 조건 검사 함수
+function checkGameEnd() {
+    // 1. 상대(흑) 기물이 하나도 없으면 플레이어 승리
+    const blackPieces = document.querySelectorAll('.piece[data-color="b"], .piece[data-color="txb"]');
+    if (blackPieces.length === 0) {
+        showGameOverOverlay("🎉 플레이어 승리! 상대 기물이 모두 소멸했습니다.");
+        return true;
+    }
+
+    // 2. 백 킹이 사라지면 플레이어 패배
+    const whiteKing = Array.from(document.querySelectorAll('.piece')).find(
+        p => p.dataset.color === 'w' && p.dataset.type === 'k'
+    );
+    if (!whiteKing) {
+        showGameOverOverlay("💀 패배... 백 킹이 사라졌습니다.");
+        return true;
+    }
+    return false;
+}
+
+// 게임 종료 화면(오버레이) 표시 함수
+function showGameOverOverlay(message) {
+    const board = document.querySelector("#chessboard");
+    if (!board) return;
+
+    if (document.querySelector(".game-over-overlay")) return;
+
+    const overlay = document.createElement("div");
+    overlay.className = "game-over-overlay combat-pause-overlay";
+    overlay.style.cssText = `
+        position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+        background: rgba(0, 0, 0, 0.8); display: flex; flex-direction: column;
+        align-items: center; justify-content: center; z-index: 20000; color: #fff;
+    `;
+    overlay.innerHTML = `
+        <div style="font-size: 24px; font-weight: bold; margin-bottom: 20px; text-align: center;">${message}</div>
+        <button id="restartBtn" style="padding: 10px 20px; font-size: 16px; cursor: pointer; background: #ffcc00; border: none; border-radius: 5px; font-weight: bold;">다시 시작하기</button>
+    `;
+
+    board.appendChild(overlay);
+
+    document.getElementById("restartBtn").addEventListener("click", () => {
+        overlay.remove();
+        delchess();
+    }, { once: true });
+}
