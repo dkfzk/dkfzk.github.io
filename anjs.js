@@ -346,38 +346,45 @@ function showBlackPreview() {
 }
 
 async function executeBlackPlan() {
-
     clearBlackPreview();
 
     for (const move of blackPlan) {
+        if (!move.piece.isConnected) continue;
+        if (!document.body.contains(move.piece)) continue;
 
-        // 이미 잡힌 기물은 실행하지 않는다.
-        if (!move.piece.isConnected)
-            continue;
+        const cell = document.querySelector(`div[data-x="${move.targetX}"][data-y="${move.targetY}"]`);
 
-        if (!document.body.contains(move.piece))
-            continue;
+        // 💡 만약 목적지에 백의 요격/예약이 걸려있는지 확인
+        const intercepterMove = whiteQueue.find(m => m.x === move.targetX && m.y === move.targetY);
 
-        selectedPiece = move.piece;
-
-        const cell = move.piece.parentElement;
-
-        if (!cell)
-            continue;
-
-        selectedX = Number(cell.dataset.x);
-        selectedY = Number(cell.dataset.y);
-
-        await move.exec();
+        if (intercepterMove) {
+            console.log("⚡ 백의 예측 요격에 걸렸습니다!");
+            // 전투 발생 (백 기물 vs 흑 기물)
+            const success = await canCapture(intercepterMove.piece, move.piece);
+            if (!success) {
+                // 요격 실패 시 흑은 정상 이동
+                await move.exec();
+            } else {
+                // 요격 성공 시 흑 기물 처치
+                killPiece(move.targetX, move.targetY);
+            }
+        } else {
+            // 평소대로 이동
+            selectedPiece = move.piece;
+            const currentCell = move.piece.parentElement;
+            if (currentCell) {
+                selectedX = Number(currentCell.dataset.x);
+                selectedY = Number(currentCell.dataset.y);
+            }
+            await move.exec();
+        }
 
         await new Promise(r => setTimeout(r, 250));
     }
 
     blackPlan = [];
-
     turn = "w";
     document.getElementById("turn").innerText = "백턴";
-
     await makeBlackPlan();
 }
 
@@ -811,6 +818,7 @@ const handlers = {
                 exec: () => handleTakeMove(x, y)   // CSS 클래스 suffix
             });
         }
+
     },
 
     takemove: (x, y) => {
@@ -838,6 +846,7 @@ const handlers = {
             kind: "take-move",
             exec: () => handleTakeMove(x, y)
         });
+
     },
 
     take: (x, y) => {
@@ -1903,19 +1912,11 @@ async function handleTakeMove(x, y) {
 
     delMoves();
 
-    // 기존 delpieces 대신 이것
-
     const cell = document.querySelector(
         `div[data-x="${x}"][data-y="${y}"]`
     );
 
-    console.log("목적지 좌표:", x, y);
-    console.log("찾은 셀:", cell);
-    console.log("셀 내부 HTML:", cell?.innerHTML);
-
     const defender = cell?.querySelector(".piece");
-
-    console.log("방어 기물:", defender);
 
     if (defender) {
         const result = await canCapture(selectedPiece, defender);
@@ -1926,41 +1927,29 @@ async function handleTakeMove(x, y) {
         }
     }
 
+    // 💡 플레이어가 이동/공격하려는 목적지(x, y)가 흑 AI의 예측 경로인지 검사
+    checkAndTriggerInterception(x, y);
+
     killPiece(x, y);
 
     if (color === 'w' && type === 'p' && y === 7) {
-        e4 = Math.random() * 15
-        if (e4 > -1) {
-            force = `del(${selectedX}, ${selectedY})set(${color}, n,${x}, ${y})`;
-        }
-        if (e4 > 3) {
-            force = `del(${selectedX}, ${selectedY})set(${color}, b,${x}, ${y})`;
-        }
-        if (e4 > 5) {
-            force = `del(${selectedX}, ${selectedY})set(${color}, r,${x}, ${y})`;
-        }
-        if (e4 > 9) {
-            force = `del(${selectedX}, ${selectedY})set(${color}, q,${x}, ${y})`;
-        }
+        // ... (기존 승진 로직 유지)
+        let e4 = Math.random() * 15;
+        if (e4 > -1) force = `del(${selectedX}, ${selectedY})set(${color}, n,${x}, ${y})`;
+        if (e4 > 3) force = `del(${selectedX}, ${selectedY})set(${color}, b,${x}, ${y})`;
+        if (e4 > 5) force = `del(${selectedX}, ${selectedY})set(${color}, r,${x}, ${y})`;
+        if (e4 > 9) force = `del(${selectedX}, ${selectedY})set(${color}, q,${x}, ${y})`;
         fmove();
         return;
     }
 
-
     if (color === 'b' && type === 'p' && y === 0) {
-        e4 = Math.random() * 15
-        if (e4 > -1) {
-            force = `del(${selectedX}, ${selectedY})set(${color}, n,${x}, ${y})`;
-        }
-        if (e4 > 3) {
-            force = `del(${selectedX}, ${selectedY})set(${color}, b,${x}, ${y})`;
-        }
-        if (e4 > 5) {
-            force = `del(${selectedX}, ${selectedY})set(${color}, r,${x}, ${y})`;
-        }
-        if (e4 > 9) {
-            force = `del(${selectedX}, ${selectedY})set(${color}, q,${x}, ${y})`;
-        }
+        // ... (기존 흑 폰 승진 로직 유지)
+        let e4 = Math.random() * 15;
+        if (e4 > -1) force = `del(${selectedX}, ${selectedY})set(${color}, n,${x}, ${y})`;
+        if (e4 > 3) force = `del(${selectedX}, ${selectedY})set(${color}, b,${x}, ${y})`;
+        if (e4 > 5) force = `del(${selectedX}, ${selectedY})set(${color}, r,${x}, ${y})`;
+        if (e4 > 9) force = `del(${selectedX}, ${selectedY})set(${color}, q,${x}, ${y})`;
         fmove();
     } else {
         force = `del(${selectedX}, ${selectedY})set(${color}, ${type},${x}, ${y})`;
@@ -2553,61 +2542,131 @@ function rebuildReservedCells() {
 
 }
 
-function showCombatResult(attacker, defender, atk, def, success) {
+async function showCombatResult(attacker, defender, atk, def, success) {
     const board = document.querySelector("#chessboard");
-
     if (!board) return Promise.resolve();
 
-    board.style.position = "relative";
+    // 1. 체스판 타격 흔들림 효과 및 기물 하이라이트
+    board.classList.remove("board-shake");
+    void board.offsetWidth; // 리플로우 강제 (애니메이션 재실행)
+    board.classList.add("board-shake");
 
-    const boardRect = board.getBoundingClientRect();
-    const atkRect = attacker.getBoundingClientRect();
-    const defRect = defender.getBoundingClientRect();
+    attacker.style.outline = "4px solid #ff4444";
+    defender.style.outline = "4px solid #4488ff";
 
-    const createBadge = (text, x, y) => {
-        const badge = document.createElement("div");
-        badge.className = "combat-roll";
-        badge.textContent = text;
-
-        badge.style.position = "absolute";
-        badge.style.left = `${x}px`;
-        badge.style.top = `${y}px`;
-        badge.style.zIndex = "10001";
-
-        board.appendChild(badge);
-        return badge;
+    // 기물 이름 가져오기 (SHOP_CATALOG 연동)
+    const getDisplayName = (piece) => {
+        const type = piece.dataset.type;
+        if (type === 'k') return "킹 ♚";
+        const item = SHOP_CATALOG.find(i => i.piece === type);
+        return item ? `${item.name} (${item.symbol})` : type;
     };
 
-    const atkBadge = createBadge(
-        `ATK 🎲 ${atk.value}`,
-        atkRect.left - boardRect.left,
-        atkRect.top - boardRect.top
-    );
+    const atkName = getDisplayName(attacker);
+    const defName = getDisplayName(defender);
+    const atkStat = pieceStat[attacker.dataset.type];
+    const defStat = pieceStat[defender.dataset.type];
 
-    const defBadge = createBadge(
-        `DEF 🎲 ${def.value}`,
-        defRect.left - boardRect.left,
-        defRect.top - boardRect.top
-    );
+    // 상성 텍스트
+    let matchupBadge = `<span style="color:#aaa; font-size:12px;">상성 보정 없음</span>`;
+    if (atk.matchup > 0) {
+        matchupBadge = `<span style="color:#66e39a; font-weight:bold; font-size:13px;">🔥 상성 우위 (+${atk.matchup})</span>`;
+    } else if (atk.matchup < 0) {
+        matchupBadge = `<span style="color:#ff7777; font-weight:bold; font-size:13px;">💧 상성 열위 (${atk.matchup})</span>`;
+    }
 
-    // 클릭 대기 화면
-    const overlay = document.createElement("div");
-    overlay.className = "combat-pause-overlay";
-    overlay.textContent = success
-        ? "전투 승리! 클릭하면 다음 움직임"
-        : "전투 패배! 클릭하면 다음 움직임";
+    // 2. 배경 어둡게 처리 (전투 집중용 백드롭)
+    const backdrop = document.createElement("div");
+    backdrop.style.cssText = `
+        position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+        background: rgba(0, 0, 0, 0.55); z-index: 29999;
+    `;
+    document.body.appendChild(backdrop);
 
-    board.appendChild(overlay);
+    // 3. 중앙 전투 연출 모달 생성
+    const modal = document.createElement("div");
+    modal.className = "combat-arena-modal";
+    modal.innerHTML = `
+        <div style="font-size: 18px; font-weight: bold; color: #ffcc00; letter-spacing: 2px; margin-bottom: 8px;">
+            ⚔️ BATTLE CLASH ⚔️
+        </div>
+        <div style="margin-bottom: 14px;">${matchupBadge}</div>
 
-    // 플레이어가 클릭할 때까지 대기
+        <div style="display: flex; justify-content: space-around; align-items: center; background: rgba(255,255,255,0.06); padding: 14px 10px; border-radius: 12px;">
+            <!-- 공격자 영역 -->
+            <div style="flex: 1;">
+                <div style="font-size: 12px; color: #ff7777; font-weight: bold;">공격 (ATK)</div>
+                <div style="font-size: 16px; font-weight: bold; margin: 4px 0;">${atkName}</div>
+                <div style="font-size: 12px; color: #ccc;">기본 ${atkStat.atk} ${atk.matchup !== 0 ? (atk.matchup > 0 ? `+${atk.matchup}` : atk.matchup) : ''}</div>
+                <div id="combat-atk-score" style="font-size: 28px; font-weight: 900; color: #ff5555; margin-top: 6px;">
+                    <span class="combat-dice-rolling">🎲</span>
+                </div>
+            </div>
+
+            <div style="font-size: 22px; font-weight: 900; color: #888; padding: 0 10px;">VS</div>
+
+            <!-- 방어자 영역 -->
+            <div style="flex: 1;">
+                <div style="font-size: 12px; color: #66b3ff; font-weight: bold;">방어 (DEF)</div>
+                <div style="font-size: 16px; font-weight: bold; margin: 4px 0;">${defName}</div>
+                <div style="font-size: 12px; color: #ccc;">기본 ${defStat.def}</div>
+                <div id="combat-def-score" style="font-size: 28px; font-weight: 900; color: #55aaff; margin-top: 6px;">
+                    <span class="combat-dice-rolling">🎲</span>
+                </div>
+            </div>
+        </div>
+
+        <div id="combat-result-banner" style="
+            margin-top: 16px; padding: 10px; border-radius: 8px;
+            font-size: 17px; font-weight: bold; background: rgba(255,255,255,0.1);
+            color: #ddd;
+        ">
+            주사위를 굴리는 중...
+        </div>
+        <div id="combat-click-hint" style="font-size: 12px; color: #888; margin-top: 8px; opacity: 0;">
+            화면을 클릭하면 계속 진행합니다
+        </div>
+    `;
+    document.body.appendChild(modal);
+
+    // 4. 0.45초 동안 주사위가 굴러가는 긴장감 연출 후 최종 수치 공개
+    await new Promise(r => setTimeout(r, 1000));
+
+    const atkScoreEl = document.getElementById("combat-atk-score");
+    const defScoreEl = document.getElementById("combat-def-score");
+    const bannerEl = document.getElementById("combat-result-banner");
+    const hintEl = document.getElementById("combat-click-hint");
+
+    if (atkScoreEl) atkScoreEl.innerHTML = `🎲 ${atk.value}`;
+    if (defScoreEl) defScoreEl.innerHTML = `🎲 ${def.value}`;
+
+    if (bannerEl) {
+        if (success) {
+            bannerEl.style.background = "linear-gradient(90deg, #1b5e20, #2e7d32)";
+            bannerEl.style.color = "#a5d6a7";
+            bannerEl.innerHTML = `💥 공격 성공! (${atk.value} > ${def.value})`;
+            modal.style.borderColor = "#4caf50";
+        } else {
+            bannerEl.style.background = "linear-gradient(90deg, #b71c1c, #c62828)";
+            bannerEl.style.color = "#ffcdd2";
+            bannerEl.innerHTML = `🛡️ 방어 성공! 공격 실패 (${atk.value} ≤ ${def.value})`;
+            modal.style.borderColor = "#f44336";
+        }
+    }
+
+    if (hintEl) hintEl.style.opacity = "1";
+
+    // 5. 플레이어가 모달이나 배경을 클릭할 때까지 대기 후 정리
     return new Promise(resolve => {
-        overlay.addEventListener("click", () => {
-            overlay.remove();
-            atkBadge.remove();
-            defBadge.remove();
-
+        const cleanup = () => {
+            modal.remove();
+            backdrop.remove();
+            attacker.style.outline = "";
+            defender.style.outline = "";
             resolve();
-        }, { once: true });
+        };
+        modal.addEventListener("click", cleanup, { once: true });
+        backdrop.addEventListener("click", cleanup, { once: true });
     });
 }
 
@@ -3063,3 +3122,72 @@ function showGameOverOverlay(message) {
         delchess();
     }, { once: true });
 }
+
+// 🎯 예측 요격 검사 및 실행 함수
+function checkAndTriggerInterception(targetX, targetY) {
+    if (!blackPlan || blackPlan.length === 0) return;
+
+    // 플레이어가 이동/공격한 위치가 흑 AI의 예정된 목적지(blackPlan의 x, y)와 일치하는지 확인
+    const interceptedIndex = blackPlan.findIndex(m => m.x === targetX && m.y === targetY);
+
+    if (interceptedIndex !== -1) {
+        const interceptedMove = blackPlan[interceptedIndex];
+        console.log(`🎯 예측 요격 성공! 좌표 (${targetX}, ${targetY})로 향하던 흑 기물의 행동을 차단했습니다.`);
+
+        // 1. 흑의 해당 행동 계획을 플랜에서 제거
+        blackPlan.splice(interceptedIndex, 1);
+    }
+}
+
+// 전투 연출용 CSS 애니메이션 및 스타일 동적 추가
+(function injectCombatStyles() {
+    if (document.getElementById("combat-fx-styles")) return;
+    const style = document.createElement("style");
+    style.id = "combat-fx-styles";
+    style.textContent = `
+        @keyframes boardShake {
+            0%, 100% { transform: translate(0, 0); }
+            20% { transform: translate(-8px, 4px); }
+            40% { transform: translate(8px, -4px); }
+            60% { transform: translate(-6px, -3px); }
+            80% { transform: translate(6px, 3px); }
+        }
+        @keyframes modalPopIn {
+            0% { transform: translate(-50%, -50%) scale(0.6); opacity: 0; }
+            70% { transform: translate(-50%, -50%) scale(1.05); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+        }
+        @keyframes diceSpin {
+            0% { transform: rotate(0deg) scale(1); }
+            50% { transform: rotate(180deg) scale(1.2); }
+            100% { transform: rotate(360deg) scale(1); }
+        }
+        .board-shake {
+            animation: boardShake 0.4s ease-in-out;
+        }
+        .combat-arena-modal {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 360px;
+            background: linear-gradient(145deg, #1e1e28, #14141c);
+            border: 3px solid #ffaa00;
+            border-radius: 16px;
+            box-shadow: 0 15px 40px rgba(0, 0, 0, 0.85), 0 0 20px rgba(255, 170, 0, 0.4);
+            color: #fff;
+            padding: 20px;
+            z-index: 30000;
+            text-align: center;
+            font-family: sans-serif;
+            animation: modalPopIn 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+            cursor: pointer;
+            user-select: none;
+        }
+        .combat-dice-rolling {
+            display: inline-block;
+            animation: diceSpin 0.3s linear infinite;
+        }
+    `;
+    document.head.appendChild(style);
+})();
