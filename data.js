@@ -54,82 +54,36 @@ window.SHOP_CATALOG = [
         description: "감자를 먹고 힘을 냅니다. (기물 공격력 +2)",
         price: 30,
         weight: 15,
-        isItem: true
-    }
+        isItem: true,
+        statKey: "bonusAtk",
+        statName: "공격력",
+        value: 2, // 💡 증가량 설정
+        itemStyle: "drop-shadow(0 0 6px #ff4444)"
+    },
+    {
+        piece: "def_boost",
+        symbol: "🛡️",
+        name: "방패",
+        description: "공격을 더 수월하게 막습니다. (기물 방어력 +1)",
+        price: 20,
+        weight: 15,
+        isItem: true,
+        statKey: "bonusDef",
+        statName: "방어력",
+        value: 1, // 💡 증가량 설정
+        itemStyle: "drop-shadow(0 0 6px #4488ff)"
+    },
+    {
+        piece: "Bingpiece",
+        symbol: "X",
+        name: "양면말",
+        description: "어디서 본 듯한 게임",
+        price: 0,
+        weight: 0, // 일반 상점 등장 안 함
+        isItem: false
+    },
 ];
 //-------------------------------------
-window.langpl = `
-newmovementfor(wpm){move(0,2)}newmovementfor(bpm){move(0,-2)}
-newmovementfor(ko){
-over(@casle,0)
-if(tiwp,@casle,3,0,r,1)
-if(run,@casle,1,koo)
-over(@casle,0)
-if(tiwp,@casle,-4,0,r,1)
-if(run,@casle,1,rooo)
-over(@casle,0)
-}
-newmovementfor(koo){
-shiftjump(3,0,1,0,2,0,0)
-}
-newmovementfor(rooo){
-over(@casle,0)
-if(pit,@casle,1,0)
-if(run,@casle,0,kooo)
-}
-newmovementfor(kooo){
-shiftjump(-4,0,-1,0,-2,0,0)
-}
-
-newmovementfor(dk){
-    moveorigin(1, 0);
-    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
-    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
-    back();
-
-    moveorigin(-1, 0);
-    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
-    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
-    back();
-
-    moveorigin(0, 1);
-    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
-    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
-    back();
-
-    // === 4) 아래쪽 (0, -1) ===
-    moveorigin(0, -1);
-    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
-    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
-    back();
-
-    // === 5) 우상단 (1, 1) ===
-    moveorigin(1, 1);
-    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
-    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
-    back();
-
-    // === 6) 우하단 (1, -1) ===
-    moveorigin(1, -1);
-    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
-    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
-    back();
-
-    // === 7) 좌상단 (-1, 1) ===
-    moveorigin(-1, 1);
-    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
-    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
-    back();
-
-    // === 8) 좌하단 (-1, -1) ===
-    moveorigin(-1, -1);
-    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
-    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
-    back();
-}
-
-
-`
 
 window.pieceStat = {
 
@@ -208,8 +162,38 @@ window.pieceStat = {
         , moveType: "short"
         , defendType: "def"
     },
+    Bingpiece: {
+        atk: 5,
+        atkDice: [1, 2, 2, 3, 3, 3],
+
+        def: 5,
+        defDice: [1, 2, 3, 3, 4, 4]
+    },
 
 };
+
+window.pieceSrc = {
+                w: {
+                    k: 'https://lab.en-passant.org/pieces/w_king.svg',
+                    q: 'https://lab.en-passant.org/pieces/w_queen.svg',
+                    r: 'https://lab.en-passant.org/pieces/w_rook.svg',
+                    b: 'https://lab.en-passant.org/pieces/w_bishop.svg',
+                    n: 'https://lab.en-passant.org/pieces/w_knight.svg',
+                    p: 'https://lab.en-passant.org/pieces/w_pawn.svg',
+                    dk: 'https://lh3.google.com/u/0/d/1wIMH6F-wL0XzKCo3Z4vRGmVi12P9sLvw=w1160-h878-iv1?auditContext=prefetch'
+                },
+                b: {
+                    k: 'https://lab.en-passant.org/pieces/b_king.svg',
+                    q: 'https://lab.en-passant.org/pieces/b_queen.svg',
+                    r: 'https://lab.en-passant.org/pieces/b_rook.svg',
+                    b: 'https://lab.en-passant.org/pieces/b_bishop.svg',
+                    n: 'https://lab.en-passant.org/pieces/b_knight.svg',
+                    p: 'https://lab.en-passant.org/pieces/b_pawn.svg',
+                    dk: 'https://lh3.google.com/u/0/d/10OU-iXlTRjjzrOUKdCwmmqs79yE2DrE-=w1920-h878-iv1?auditContext=forDisplay',
+                    Bingpiece: 'https://lh3.google.com/u/0/d/1lP_p4GRfTTXFjkFNpNkAg0L4klPB-467=w1920-h878-iv1?auditContext=prefetch'
+                }
+            };
+
 window.combatMatchup = {
     short: {
         atk: +1.5,
@@ -230,3 +214,78 @@ window.combatMatchup = {
         proed: 0,
     }
 }
+
+window.langpl = `
+newmovementfor(wpm){move(0,2)}newmovementfor(bpm){move(0,-2)}
+newmovementfor(ko){
+over(@casle,0)
+if(tiwp,@casle,3,0,r,1)
+if(run,@casle,1,koo)
+over(@casle,0)
+if(tiwp,@casle,-4,0,r,1)
+if(run,@casle,1,rooo)
+over(@casle,0)
+}
+newmovementfor(koo){
+shiftjump(3,0,1,0,2,0,0)
+}
+newmovementfor(rooo){
+over(@casle,0)
+if(pit,@casle,1,0)
+if(run,@casle,0,kooo)
+}
+newmovementfor(kooo){
+shiftjump(-4,0,-1,0,-2,0,0)
+}
+
+newmovementfor(dk){
+    moveorigin(1, 0);
+    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
+    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
+    back();
+
+    moveorigin(-1, 0);
+    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
+    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
+    back();
+
+    moveorigin(0, 1);
+    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
+    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
+    back();
+
+    // === 4) 아래쪽 (0, -1) ===
+    moveorigin(0, -1);
+    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
+    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
+    back();
+
+    // === 5) 우상단 (1, 1) ===
+    moveorigin(1, 1);
+    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
+    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
+    back();
+
+    // === 6) 우하단 (1, -1) ===
+    moveorigin(1, -1);
+    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
+    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
+    back();
+
+    // === 7) 좌상단 (-1, 1) ===
+    moveorigin(-1, 1);
+    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
+    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
+    back();
+
+    // === 8) 좌하단 (-1, -1) ===
+    moveorigin(-1, -1);
+    takemove(1, 0); takemove(-1, 0); takemove(0, 1); takemove(0, -1);
+    takemove(1, 1); takemove(1, -1); takemove(-1, 1); takemove(-1, -1);
+    back();
+}
+
+newmovementfor(Bingpiece){
+takemove(0, -1); take(1, 0); take(-1, 0);
+}
+`

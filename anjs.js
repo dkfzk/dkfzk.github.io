@@ -2,6 +2,9 @@ let playerGold = 100;
 let turnCount = 0;
 let itemMode = false;
 let selectedItemType = null;
+// 💡 보스전 관련 상태 변수 추가
+let isBossBattle = false;
+let bossTurnCount = 0;
 
 // 이제 기존처럼 SHOP_CATALOG 등을 자유롭게 사용 가능합니다!
 
@@ -133,7 +136,8 @@ async function canCapture(attacker, defender) {
     const defDice = rollDice();
 
     const matchupBonus = getMatchupBonus(attacker, defender);
-    const bonusAtk = Number(attacker.dataset.bonusAtk || 0); // 💡 추가 공격력 반영
+    const bonusAtk = Number(attacker.dataset.bonusAtk || 0);
+    const bonusDef = Number(defender.dataset.bonusDef || 0); // 💡 방어력 버프 반영
 
     const atk = {
         dice: atkDice + 1,
@@ -143,7 +147,7 @@ async function canCapture(attacker, defender) {
 
     const def = {
         dice: defDice + 1,
-        value: defStat.def + defStat.defDice[defDice]
+        value: defStat.def + bonusDef + defStat.defDice[defDice]
     };
 
     const success = atk.value > def.value;
@@ -1527,35 +1531,21 @@ const handlers = {
             // 3. 자식 태그로 추가
             parentDiv.appendChild(newChild);
 
-            const pieceSrc = {
-                w: {
-                    k: 'https://lab.en-passant.org/pieces/w_king.svg',
-                    q: 'https://lab.en-passant.org/pieces/w_queen.svg',
-                    r: 'https://lab.en-passant.org/pieces/w_rook.svg',
-                    b: 'https://lab.en-passant.org/pieces/w_bishop.svg',
-                    n: 'https://lab.en-passant.org/pieces/w_knight.svg',
-                    p: 'https://lab.en-passant.org/pieces/w_pawn.svg',
-                    dk: 'https://lh3.google.com/u/0/d/1wIMH6F-wL0XzKCo3Z4vRGmVi12P9sLvw=w1160-h878-iv1?auditContext=prefetch'
-                },
-                b: {
-                    k: 'https://lab.en-passant.org/pieces/b_king.svg',
-                    q: 'https://lab.en-passant.org/pieces/b_queen.svg',
-                    r: 'https://lab.en-passant.org/pieces/b_rook.svg',
-                    b: 'https://lab.en-passant.org/pieces/b_bishop.svg',
-                    n: 'https://lab.en-passant.org/pieces/b_knight.svg',
-                    p: 'https://lab.en-passant.org/pieces/b_pawn.svg',
-                    dk: 'https://lh3.google.com/u/0/d/10OU-iXlTRjjzrOUKdCwmmqs79yE2DrE-=w1920-h878-iv1?auditContext=forDisplay'
-                }
-            };
-
             console.log("셋", wb, wp)
             // set 함수 내부 (newChild 생성 후)
             newChild.src = pieceSrc[wb][wp];
 
             // 💡 이동하는 기물의 강화(부스트) 및 스타일 승계
-            if (selectedPiece && selectedPiece.dataset.bonusAtk) {
-                newChild.dataset.bonusAtk = selectedPiece.dataset.bonusAtk;
+            // set 및 uset 함수 내부 (newChild 생성 후)
+            if (selectedPiece) {
+                // 💡 selectedPiece에 존재하는 모든 dataset 속성(bonusAtk, bonusDef 등)을 동적으로 승계
+                for (const key in selectedPiece.dataset) {
+                    if (key.startsWith("bonus")) {
+                        newChild.dataset[key] = selectedPiece.dataset[key];
+                    }
+                }
                 newChild.style.filter = selectedPiece.style.filter;
+                newChild.style.boxShadow = selectedPiece.style.boxShadow;
             }
 
             parentDiv.dataset.bpower = 0
@@ -1706,22 +1696,21 @@ shopPanel.onclick = (e) => {
         alert("자금이 부족합니다!");
         return;
     }
-    
-    document.getElementById("playerGold").innerText = playerGold;
 
-    // 💡 아이템인 경우 (기물 배치가 아님)
+    // 💡 아이템인 경우
     if (catalogItem && catalogItem.isItem) {
-        if (pieceType === "atk_boost") {
-            itemMode = true;
-            selectedItemType = "atk_boost";
-            const td = document.getElementById("turn");
-            td.innerText = "⚔️ 공격력 강화할 아군 기물 선택";
-            console.log("공격력 강화 아이템 구매 완료. 대상 기물을 선택하세요.");
-        }
+        playerGold -= price; // 골드 차감
+        document.getElementById("playerGold").innerText = playerGold;
+
+        itemMode = true;
+        selectedItemType = pieceType; // 💡 선택된 아이템 타입 저장
+
+        const td = document.getElementById("turn");
+        td.innerText = `${catalogItem.symbol} ${catalogItem.statName || "강화"}할 아군 기물 선택`;
         return;
     }
 
-    // 기존 기물 구매 및 배치 모드
+    // 기존 기물 구매 및 배치 모드 (startPiecePlacement 내부에서 골드 차감 처리됨)
     startPiecePlacement(pieceType, price);
 };
 
@@ -1744,21 +1733,35 @@ chessboard.addEventListener("click", async (e) => {
         if (!piece) return;
         const color = piece.dataset.color.replace(/^tx/, '');
 
-        // 백(플레이어) 기물에게만 적용 가능
         if (color !== 'w') {
             alert("아군 기물에만 사용할 수 있습니다!");
             return;
         }
 
-        // 기존 보너스 공격력이 없으면 0으로 시작, +2 증가
-        const currentBonus = Number(piece.dataset.bonusAtk || 0);
-        piece.dataset.bonusAtk = currentBonus + 2;
+        const catalogItem = SHOP_CATALOG.find(i => i.piece === selectedItemType);
 
-        // 시각적 효과 (예: 주황색 외곽선 또는 크기 강조)
-        piece.style.filter = "drop-shadow(0 0 6px #ff4444)";
+        if (catalogItem && catalogItem.statKey) {
+            const statKey = catalogItem.statKey;
+            const boostValue = catalogItem.value || 2;
+            const currentBonus = Number(piece.dataset[statKey] || 0);
 
-        console.log(`기물 강화 성공! 현재 추가 공격력: +${piece.dataset.bonusAtk}`);
-        alert(`⚔️ 기물이 강화되었습니다! (공격력 +2)`);
+            piece.dataset[statKey] = currentBonus + boostValue;
+
+            // 💡 여러 강화(공격력, 방어력 등)를 동시에 받았을 때 스타일이 덮어씌워지지 않도록 처리
+            if (statKey === "bonusAtk") {
+                piece.dataset.atkStyle = catalogItem.itemStyle;
+            } else if (statKey === "bonusDef") {
+                piece.dataset.defStyle = catalogItem.itemStyle;
+            }
+
+            // 공격력과 방어력 필터를 조합하여 적용
+            let combinedFilter = "";
+            if (piece.dataset.atkStyle) combinedFilter += piece.dataset.atkStyle + " ";
+            if (piece.dataset.defStyle) combinedFilter += piece.dataset.defStyle;
+            piece.style.filter = combinedFilter.trim();
+
+            alert(`${catalogItem.symbol} 기물의 ${catalogItem.statName}이(가) 강화되었습니다! (${catalogItem.statName} +${boostValue})`);
+        }
 
         itemMode = false;
         selectedItemType = null;
@@ -2749,9 +2752,10 @@ function showBattlePreview(attacker, defender, mouseX, mouseY) {
     const atkValues = atkStat.atkDice.map(
         v => atkStat.atk + bonusAtk + v + bonus
     );
-
+    const bonusDef = Number(defender.dataset.bonusDef || 0); // 💡 추가
+    // ...
     const defValues = defStat.defDice.map(
-        v => defStat.def + v
+        v => defStat.def + bonusDef + v
     );
 
     const atkMin = Math.min(...atkValues);
@@ -2948,6 +2952,43 @@ async function passWhiteTurn() {
 
 
 // 3. 실제 예약된 행동을 실행하고 턴을 넘기는 핵심 함수
+async function executeBlackPlan() {
+    clearBlackPreview();
+
+    for (const move of blackPlan) {
+        if (!move.piece || !move.piece.isConnected) continue;
+        if (!document.body.contains(move.piece)) continue;
+
+        // 💡 move.targetX / move.targetY -> move.x / move.y 로 수정
+        const intercepterMove = whiteQueue.find(m => m.x === move.x && m.y === move.y);
+
+        if (intercepterMove) {
+            console.log("⚡ 백의 예측 요격에 걸렸습니다!");
+            const success = await canCapture(intercepterMove.piece, move.piece);
+            if (!success) {
+                await move.exec();
+            } else {
+                killPiece(move.x, move.y);
+            }
+        } else {
+            selectedPiece = move.piece;
+            const currentCell = move.piece.parentElement;
+            if (currentCell) {
+                selectedX = Number(currentCell.dataset.x);
+                selectedY = Number(currentCell.dataset.y);
+            }
+            await move.exec();
+        }
+
+        await new Promise(r => setTimeout(r, 250));
+    }
+
+    blackPlan = [];
+    turn = "w";
+    document.getElementById("turn").innerText = "백턴";
+    await makeBlackPlan();
+}
+
 async function executeQueue() {
     const queue = (turn === "w") ? whiteQueue : blackQueue;
 
@@ -3025,10 +3066,15 @@ async function executeQueue() {
     // 흑 턴으로 전환 및 흑 AI 계획 실행
     if (turn === "w") {
         turn = "b";
-        document.getElementById("turn").innerText = "흑턴";
+        document.getElementById("turn").innerText = "흑턴(보스)";
         refreshShop();
 
-        await executeBlackPlan();
+        // 💡 보스전 중일 때는 일반 AI 대신 보스 턴 전용 함수 실행
+        if (isBossBattle) {
+            await executeBossTurn();
+        } else {
+            await executeBlackPlan();
+        }
     } else {
         turn = "w";
         document.getElementById("turn").innerText = "백턴";
@@ -3054,8 +3100,11 @@ function calculateWinRate(attacker, defender) {
     if (!atkStat || !defStat) return 0.5;
 
     const bonus = getMatchupBonus(attacker, defender);
-    const atkValues = atkStat.atkDice.map(v => atkStat.atk + v + bonus);
-    const defValues = defStat.defDice.map(v => defStat.def + v);
+    const bonusAtk = Number(attacker.dataset.bonusAtk || 0);
+    const bonusDef = Number(defender.dataset.bonusDef || 0);
+
+    const atkValues = atkStat.atkDice.map(v => atkStat.atk + bonusAtk + v + bonus);
+    const defValues = defStat.defDice.map(v => defStat.def + bonusDef + v);
 
     let wins = 0;
     let total = 0;
@@ -3072,8 +3121,11 @@ function calculateWinRate(attacker, defender) {
 
 // 흑 AI가 빈 칸에 기물을 소환하는 함수
 async function aiSummonPiece() {
+    // 💡 보스전 중에는 일반 소환 로직이 절대 실행되지 않도록 차단
+    if (isBossBattle) return;
+
     turnCount++;
-    for (i = 0; i < 4; i++) {
+    for (let i = 0; i < 4; i++) {
         const summonProbability = Math.max(0.1, 0.9 - (turnCount * 0.05));
 
         if (Math.random() > summonProbability) {
@@ -3093,29 +3145,30 @@ async function aiSummonPiece() {
         if (emptyCells.length === 0) return;
 
         const targetCell = emptyCells[Math.floor(Math.random() * emptyCells.length)];
-
-        // 💡 1. 아이템이 아닌 실제 플레이 가능한 기물들만 필터링
         const piecePool = SHOP_CATALOG.filter(item => !item.isItem);
-
-        // 2. 필터링된 풀에서 가중치 추첨
         const catalogIndex = weightedRandomPick(piecePool);
         const chosenPiece = piecePool[catalogIndex];
 
         force = `set(b, ${chosenPiece.piece}, ${targetCell.x}, ${targetCell.y})`;
         await fmove();
-
-        console.log(`🤖 AI 소환 성공: [${chosenPiece.name}] 좌표 (${targetCell.x}, ${targetCell.y})`);
     }
 }
 
 // 게임 종료 조건 검사 함수
 function checkGameEnd() {
-    // 1. 상대(흑) 기물이 하나도 없으면 플레이어 승리
+    // 1. 흑 킹 처치 시 (보스전 클리어 또는 일반 승리)
     const blackPieces = document.querySelectorAll('.piece[data-color="b"], .piece[data-color="txb"]');
     if (blackPieces.length === 0) {
-        showGameOverOverlay("🎉 플레이어 승리! 상대 기물이 모두 소멸했습니다.");
-        return true;
+        if (isBossBattle) {
+            endBossBattle(); // 💡 보스전 클리어!
+            return true;
+        } else {
+            // 일반 기물 전멸 시 보스전으로 진입!
+            startBossBattle();
+            return false;
+        }
     }
+
 
     // 2. 백 킹이 사라지면 플레이어 패배
     const whiteKing = Array.from(document.querySelectorAll('.piece')).find(
@@ -3225,3 +3278,157 @@ function checkAndTriggerInterception(targetX, targetY) {
     `;
     document.head.appendChild(style);
 })();
+
+// 🌟 보스전 시작 함수
+async function startBossBattle() {
+    isBossBattle = true;
+    bossTurnCount = 0;
+    console.log("🔥 보스전 시작!");
+
+    // 1. 남은 백 기물 환불 계산
+    let refundTotal = 0;
+    document.querySelectorAll('.piece').forEach(piece => {
+        const color = piece.dataset.color.replace(/^tx/, '');
+        if (color === 'w') {
+            const type = piece.dataset.type;
+            const catalogItem = SHOP_CATALOG.find(i => i.piece === type);
+            if (catalogItem) refundTotal += catalogItem.price;
+            else if (type === 'k') refundTotal += 100;
+        }
+    });
+
+    playerGold += refundTotal;
+    const goldEl = document.getElementById("playerGold");
+    if (goldEl) goldEl.innerText = playerGold;
+
+    // 2. 체스판 확실하게 비우기
+    for (let dy = 7; dy > -1; dy--) {
+        for (let dx = 7; dx > -1; dx--) {
+            const ddiv = document.querySelector(`div[data-x="${dx}"][data-y="${dy}"]`);
+            if (ddiv) ddiv.innerHTML = '';
+        }
+    }
+
+    // 3. 기물 배치 (await로 완전히 생성될 때까지 대기)
+    force = `uset(w,k,4,0) uset(w,p,3,1) uset(w,p,4,1) set(b,k,4,7)`;
+    await fmove();
+
+    // 4. 생성 완료된 흑 킹에게 무적 방어력(9999) 및 보호막 오라 부여
+    const blackKing = Array.from(document.querySelectorAll('.piece')).find(
+        p => p.dataset.color === 'b' && p.dataset.type === 'k'
+    );
+    if (blackKing) {
+        blackKing.dataset.bonusDef = 9999;
+        blackKing.style.filter = "drop-shadow(0 0 10px #ffd700)";
+    }
+
+    const td = document.getElementById("turn");
+    if (td) td.innerText = `⚔️ 보스전 돌입! (환불 +${refundTotal}G)`;
+}
+
+// 🎉 보스전 클리어 함수
+function endBossBattle() {
+    isBossBattle = false;
+    console.log("🎉 보스전 클리어!");
+
+    // 남은 백 기물 환불 및 초기화
+    let refundTotal = 0;
+    document.querySelectorAll('.piece').forEach(piece => {
+        const color = piece.dataset.color.replace(/^tx/, '');
+        if (color === 'w') {
+            const type = piece.dataset.type;
+            const catalogItem = SHOP_CATALOG.find(i => i.piece === type);
+            if (catalogItem) refundTotal += catalogItem.price;
+        }
+    });
+
+    playerGold += refundTotal;
+
+    showGameOverOverlay(`🎉 클리어`);
+}
+
+async function executeBossTurn() {
+    bossTurnCount++;
+    const td = document.getElementById("turn");
+
+    // 페이즈 1: 첫 6턴 동안은 'Bingpiece'를 3개씩 소환하며 흑 킹 무적 유지
+    if (bossTurnCount <= 6) {
+        for (let i = 0; i < 3; i++) {
+            await summonBossMinion("Bingpiece");
+        }
+        if (td) td.innerText = `백턴 (아직 전술은 허용되지 않습니다. ${bossTurnCount}/6턴)`;
+    }
+    // 페이즈 2: 6턴 이후 (방어력 해제 + 패턴 실행)
+    else {
+        const blackKing = Array.from(document.querySelectorAll('.piece')).find(
+            p => p.dataset.color === 'b' && p.dataset.type === 'k'
+        );
+        if (blackKing && Number(blackKing.dataset.bonusDef) >= 9999) {
+            blackKing.dataset.bonusDef = 0;
+            blackKing.style.filter = "";
+            console.log("🛡️ 보스의 보호막이 해제되었습니다!");
+        }
+
+        // 1. 1소환 ('Bingpiece')
+        await summonBossMinion("Bingpiece");
+
+        // 2. 1움직임
+        await makeBlackPlan();
+        if (blackPlan.length > 0) {
+            const move = blackPlan[0];
+            selectedPiece = move.piece;
+            const currentCell = move.piece.parentElement;
+            if (currentCell) {
+                selectedX = Number(currentCell.dataset.x);
+                selectedY = Number(currentCell.dataset.y);
+            }
+            await move.exec();
+            blackPlan = [];
+            clearBlackPreview();
+        }
+
+        // 3. 랜덤 아군 기물 흑화 (킹 제외)
+        const whitePieces = Array.from(document.querySelectorAll('.piece')).filter(
+            p => p.dataset.color === 'w' && p.dataset.type !== 'k'
+        );
+        if (whitePieces.length > 0) {
+            const randomPiece = whitePieces[Math.floor(Math.random() * whitePieces.length)];
+            const pieceType = randomPiece.dataset.type;
+
+            randomPiece.dataset.color = 'b';
+
+            // 💡 이미지 스킨을 흑 기물로 즉시 변경
+            if (pieceSrc[randomPiece.dataset.color][pieceType]) {
+                randomPiece.src = pieceSrc[randomPiece.dataset.color][pieceType];
+            }
+
+            randomPiece.style.filter = "drop-shadow(0 0 10px #9400D3) brightness(0.7)";
+        }
+
+        if (td) td.innerText = `백턴 (양면 빙고의 3가지 전술\n착수,잡기,뒤집기. 다 아시죠?)`;
+    }
+
+    turn = "w";
+    refreshShop();
+
+    // 💡 [핵심] 보스 턴 종료 직후 다음 흑 기물들의 이동 계획과 화살표를 생성
+    await makeBlackPlan();
+}
+
+// 보스 미니언 전용 소환 함수
+async function summonBossMinion(pieceType) {
+    const emptyCells = [];
+    for (let y = 4; y <= 7; y++) {
+        for (let x = 0; x < 8; x++) {
+            const cell = document.querySelector(`div[data-x="${x}"][data-y="${y}"]`);
+            if (cell && !cell.querySelector(".piece")) {
+                emptyCells.push({ x, y });
+            }
+        }
+    }
+    if (emptyCells.length === 0) return;
+    const target = emptyCells[Math.floor(Math.random() * emptyCells.length)];
+
+    force = `set(b, ${pieceType}, ${target.x}, ${target.y})`;
+    await fmove();
+}
