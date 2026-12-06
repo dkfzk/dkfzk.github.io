@@ -1,5 +1,7 @@
 let playerGold = 100;
 let turnCount = 0;
+let itemMode = false;
+let selectedItemType = null;
 
 // 이제 기존처럼 SHOP_CATALOG 등을 자유롭게 사용 가능합니다!
 
@@ -130,13 +132,13 @@ async function canCapture(attacker, defender) {
     const atkDice = rollDice();
     const defDice = rollDice();
 
-    // 상성 보정 계산
     const matchupBonus = getMatchupBonus(attacker, defender);
+    const bonusAtk = Number(attacker.dataset.bonusAtk || 0); // 💡 추가 공격력 반영
 
     const atk = {
         dice: atkDice + 1,
         matchup: matchupBonus,
-        value: atkStat.atk + atkStat.atkDice[atkDice] + matchupBonus
+        value: atkStat.atk + bonusAtk + atkStat.atkDice[atkDice] + matchupBonus
     };
 
     const def = {
@@ -145,27 +147,9 @@ async function canCapture(attacker, defender) {
     };
 
     const success = atk.value > def.value;
-
-    console.log("공격 결과:", atk.value);
-    console.log("방어 결과:", def.value);
-    console.log("전투 결과:", success);
-
-    // 클릭할 때까지 여기서 대기
-    await showCombatResult(
-        attacker,
-        defender,
-        atk,
-        def,
-        success
-    );
-
+    await showCombatResult(attacker, defender, atk, def, success);
     return success;
 }
-
-
-
-
-
 
 function canReserveMore(color) {
 
@@ -861,8 +845,7 @@ const handlers = {
 
         // 아군이면 막기
         if (colorKey && colorKey === selectedColor) return;
-        //빈칸도 종료
-        if (!colorKey) return;
+        if (colorKey == null) return;
         console.log("Doing TAKE with", x, y);
         addMove(parentDiv, {
             kind: "take",   // CSS 클래스 suffix
@@ -1566,7 +1549,14 @@ const handlers = {
             };
 
             console.log("셋", wb, wp)
+            // set 함수 내부 (newChild 생성 후)
             newChild.src = pieceSrc[wb][wp];
+
+            // 💡 이동하는 기물의 강화(부스트) 및 스타일 승계
+            if (selectedPiece && selectedPiece.dataset.bonusAtk) {
+                newChild.dataset.bonusAtk = selectedPiece.dataset.bonusAtk;
+                newChild.style.filter = selectedPiece.style.filter;
+            }
 
             parentDiv.dataset.bpower = 0
             parentDiv.dataset.wpower = 0
@@ -1705,23 +1695,39 @@ shopPanel.onclick = (e) => {
     const button = e.target.closest(".shop-buy-button");
 
     if (!button || !shopPanel.contains(button)) return;
-    if (placementMode) return;
+    if (placementMode || itemMode) return;
 
     const pieceType = button.dataset.piece;
-    console.log(button.dataset.price)
     const price = Number(button.dataset.price);
 
-    if (!pieceType || !Number.isFinite(price)) {
-        console.error("상품 정보 오류:", pieceType, price);
+    const catalogItem = SHOP_CATALOG.find(i => i.piece === pieceType);
+
+    if (playerGold < price) {
+        alert("자금이 부족합니다!");
+        return;
+    }
+    
+    document.getElementById("playerGold").innerText = playerGold;
+
+    // 💡 아이템인 경우 (기물 배치가 아님)
+    if (catalogItem && catalogItem.isItem) {
+        if (pieceType === "atk_boost") {
+            itemMode = true;
+            selectedItemType = "atk_boost";
+            const td = document.getElementById("turn");
+            td.innerText = "⚔️ 공격력 강화할 아군 기물 선택";
+            console.log("공격력 강화 아이템 구매 완료. 대상 기물을 선택하세요.");
+        }
         return;
     }
 
+    // 기존 기물 구매 및 배치 모드
     startPiecePlacement(pieceType, price);
 };
 
 chessboard.addEventListener("click", async (e) => {
     if (currentState === State.PROMOTION) return;
-    // 🎯 가장 가까운 의미 있는 대상 찾기
+
     const piece = e.target.closest(".piece");
     const moveNode = e.target.closest(".move-node");
 
@@ -1731,6 +1737,33 @@ chessboard.addEventListener("click", async (e) => {
     function getXY(el) {
         const cell = el.closest("div[data-x][data-y]");
         return cell ? [+cell.dataset.x, +cell.dataset.y] : null;
+    }
+
+    // ⚔️ 아이템 사용 모드일 때 아군 기물 클릭 처리
+    if (itemMode) {
+        if (!piece) return;
+        const color = piece.dataset.color.replace(/^tx/, '');
+
+        // 백(플레이어) 기물에게만 적용 가능
+        if (color !== 'w') {
+            alert("아군 기물에만 사용할 수 있습니다!");
+            return;
+        }
+
+        // 기존 보너스 공격력이 없으면 0으로 시작, +2 증가
+        const currentBonus = Number(piece.dataset.bonusAtk || 0);
+        piece.dataset.bonusAtk = currentBonus + 2;
+
+        // 시각적 효과 (예: 주황색 외곽선 또는 크기 강조)
+        piece.style.filter = "drop-shadow(0 0 6px #ff4444)";
+
+        console.log(`기물 강화 성공! 현재 추가 공격력: +${piece.dataset.bonusAtk}`);
+        alert(`⚔️ 기물이 강화되었습니다! (공격력 +2)`);
+
+        itemMode = false;
+        selectedItemType = null;
+        document.getElementById("turn").innerText = "백턴";
+        return;
     }
 
     if (placementMode) {
@@ -2678,6 +2711,8 @@ function showBattlePreview(attacker, defender, mouseX, mouseY) {
 
     if (!atkStat || !defStat) return;
 
+    const bonusAtk = Number(attacker.dataset.bonusAtk || 0); // 💡 추가 공격력 반영
+
     // 💡 상점 카탈로그(SHOP_CATALOG)에서 기물 이름을 동적으로 찾아오는 함수
     const getPieceDisplayName = (type) => {
         // 킹(k) 등 상점에 없는 기본 기물 예외 처리
@@ -2712,7 +2747,7 @@ function showBattlePreview(attacker, defender, mouseX, mouseY) {
     const bonus = getMatchupBonus(attacker, defender);
 
     const atkValues = atkStat.atkDice.map(
-        v => atkStat.atk + v + bonus
+        v => atkStat.atk + bonusAtk + v + bonus
     );
 
     const defValues = defStat.defDice.map(
@@ -3037,18 +3072,14 @@ function calculateWinRate(attacker, defender) {
 
 // 흑 AI가 빈 칸에 기물을 소환하는 함수
 async function aiSummonPiece() {
-    turnCount++; // 턴 수 증가
-    for (i = 0; i < 3; i++) {
-        // 💡 초반에는 소환 확률이 높고, 후반으로 갈수록 낮아짐 (최소 10% 보장)
-        // 예: 1턴일 때 약 85%, 10턴일 때 약 40%, 20턴 이후 약 10%
-        const summonProbability = Math.max(0.1, 1.00 - (turnCount * 0.05));
+    turnCount++;
+    for (i = 0; i < 4; i++) {
+        const summonProbability = Math.max(0.1, 0.9 - (turnCount * 0.05));
 
         if (Math.random() > summonProbability) {
-            console.log(`AI 소환 스킵 (확률: ${(summonProbability * 100).toFixed(1)}%)`);
             return;
         }
 
-        // 흑 진영 쪽 빈 칸 찾기 (y좌표 5, 6, 7 행 중에서 무작위 탐색)
         const emptyCells = [];
         for (let y = 5; y <= 7; y++) {
             for (let x = 0; x < 8; x++) {
@@ -3059,20 +3090,21 @@ async function aiSummonPiece() {
             }
         }
 
-        if (emptyCells.length === 0) return; // 빈 칸이 없으면 소환 불가
+        if (emptyCells.length === 0) return;
 
-        // 무작위 빈 칸 선택
         const targetCell = emptyCells[Math.floor(Math.random() * emptyCells.length)];
 
-        // 상점 카탈로그 가중치(`weightedRandomPick`)를 이용해 소환할 기물 추첨
-        const catalogIndex = weightedRandomPick(SHOP_CATALOG);
-        const chosenPiece = SHOP_CATALOG[catalogIndex];
+        // 💡 1. 아이템이 아닌 실제 플레이 가능한 기물들만 필터링
+        const piecePool = SHOP_CATALOG.filter(item => !item.isItem);
 
-        // 기물 소환 명령어 실행 (잔액 차감 없음)
+        // 2. 필터링된 풀에서 가중치 추첨
+        const catalogIndex = weightedRandomPick(piecePool);
+        const chosenPiece = piecePool[catalogIndex];
+
         force = `set(b, ${chosenPiece.piece}, ${targetCell.x}, ${targetCell.y})`;
         await fmove();
 
-        console.log(`🤖 AI 소환 성공: [${chosenPiece.name}] 좌표 (${targetCell.x}, ${targetCell.y}) / 턴: ${turnCount}`);
+        console.log(`🤖 AI 소환 성공: [${chosenPiece.name}] 좌표 (${targetCell.x}, ${targetCell.y})`);
     }
 }
 
@@ -3136,6 +3168,8 @@ function checkAndTriggerInterception(targetX, targetY) {
 
         // 1. 흑의 해당 행동 계획을 플랜에서 제거
         blackPlan.splice(interceptedIndex, 1);
+
+        playerGold += 1;
     }
 }
 

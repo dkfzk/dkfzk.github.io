@@ -45,8 +45,17 @@ window.SHOP_CATALOG = [
         name: "더블 킹",
         description: "킹처럼 최대 2번 이동합니다",
         price: 60,
-        weight: 30
+        weight: 10
     },
+    {
+        piece: "atk_boost",
+        symbol: "🥔",
+        name: "감자",
+        description: "감자를 먹고 힘을 냅니다. (기물 공격력 +2)",
+        price: 30,
+        weight: 15,
+        isItem: true
+    }
 ];
 //-------------------------------------
 window.langpl = `
@@ -199,6 +208,7 @@ window.pieceStat = {
         , moveType: "short"
         , defendType: "def"
     },
+
 };
 window.combatMatchup = {
     short: {
